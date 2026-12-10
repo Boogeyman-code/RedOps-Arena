@@ -1,0 +1,129 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RedOps Arena | Offensive Security Training</title>
+    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+</head>
+<body>
+
+    <header class="navbar">
+        <div class="brand">
+            <span class="brand-icon">R</span>
+            REDOPS <span>ARENA</span>
+        </div>
+
+        <nav>
+            <a href="#domains">Training</a>
+            <a href="#about">About</a>
+            <a href="#contact">Contact</a>
+        </nav>
+
+        <a href="#domains" class="nav-button">Explore Labs</a>
+    </header>
+
+    <main>
+        <section class="hero">
+            <div class="hero-content">
+                <p class="eyebrow">OFFENSIVE SECURITY TRAINING PLATFORM</p>
+
+                <h1>
+                    THINK LIKE AN<br>
+                    <span>ATTACKER.</span><br>
+                    DEFEND LIKE A PRO.
+                </h1>
+
+                <p class="description">
+                    Develop real-world offensive security skills through
+                    practical labs, realistic attack scenarios and
+                    hands-on vulnerability assessments.
+                </p>
+
+                <a href="#domains" class="primary-button">
+                    Explore Training Labs →
+                </a>
+
+                <p class="hero-note">
+                    Learn ethically. Practice safely. Master security.
+                </p>
+            </div>
+
+            <div class="hero-visual">
+                <div class="terminal">
+                    <div class="terminal-header">
+                        <span></span><span></span><span></span>
+                        <small>redops-terminal</small>
+                    </div>
+                    <div class="terminal-body">
+                        <p class="terminal-green">root@redops:~#</p>
+                        <p>initializing training environment...</p>
+                        <p class="terminal-green">[+] Platform initialized</p>
+                        <p class="terminal-green">[+] Lab environment: Ready</p>
+                        <p class="terminal-green">[+] Security modules: Loading</p>
+                        <p class="terminal-cursor">root@redops:~# _</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="domains" id="domains">
+            <p class="eyebrow">OUR TRAINING DOMAINS</p>
+            <h2>Choose Your Battlefield</h2>
+            <p class="section-description">
+                Three specialized learning environments.
+                One mission: become a skilled security professional.
+            </p>
+
+            <div class="domain-grid">
+                <article class="domain-card">
+                    <div class="domain-number">01</div>
+                    <h3>WEB VAPT</h3>
+                    <p>
+                        Explore web application vulnerabilities,
+                        authentication weaknesses and advanced exploitation.
+                    </p>
+                    <span>Web Security →</span>
+                </article>
+
+                <article class="domain-card">
+                    <div class="domain-number">02</div>
+                    <h3>API VAPT</h3>
+                    <p>
+                        Practice API authentication, authorization,
+                        business logic and REST API security testing.
+                    </p>
+                    <span>API Security →</span>
+                </article>
+
+                <article class="domain-card">
+                    <div class="domain-number">03</div>
+                    <h3>AI VAPT</h3>
+                    <p>
+                        Understand LLM vulnerabilities, prompt injection,
+                        AI agents and emerging AI security risks.
+                    </p>
+                    <span>AI Security →</span>
+                </article>
+            </div>
+        </section>
+
+        <section class="about" id="about">
+            <p class="eyebrow">OUR PHILOSOPHY</p>
+            <h2>Knowledge Beyond Theory.</h2>
+            <p>
+                RedOps Arena is designed to turn cybersecurity
+                knowledge into practical security testing skills.
+            </p>
+        </section>
+    </main>
+
+    <footer id="contact">
+        <p>REDOPS ARENA © 2026 | Hands-on Offensive Security Training</p>
+        <p>Practice only in authorized training environments.</p>
+    </footer>
+
+    <script src="{{ url_for('static', path='js/script.js') }}"></script>
+</body>
+</html>
