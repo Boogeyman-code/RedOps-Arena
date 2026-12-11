@@ -5,6 +5,13 @@ from sqlalchemy.orm import Session
 
 from backend.models.user import User
 from backend.models.lab import Lab, LabSession, LabSubmission
+from backend.lab_engine.services.exceptions import (
+    LabNotFoundError,
+    UserNotFoundError,
+    LabNotPublishedError,
+    LabSessionNotFoundError,
+    LabSessionNotActiveError
+)
 
 
 def create_lab(
@@ -59,15 +66,15 @@ def start_lab_session(
     user = db.get(User, user_id)
 
     if user is None:
-        raise ValueError("User not found.")
+        raise UserNotFoundError("User not found.")
 
     lab = db.get(Lab, lab_id)
 
     if lab is None:
-        raise ValueError("Lab not found.")
+        raise LabNotFoundError("Lab not found.")
 
     if lab.status != "published":
-        raise ValueError("This lab is not available yet.")
+        raise LabNotPublishedError("This lab is not available yet.")
 
     try:
         session = LabSession(
@@ -106,10 +113,10 @@ def submit_lab_answer(
     )
 
     if session is None:
-        raise ValueError("Lab session not found.")
+        raise LabSessionNotFoundError("Lab session not found.")
 
     if session.status != "active":
-        raise ValueError("This lab session is not active.")
+        raise LabSessionNotActiveError("This lab session is not active.")
 
     try:
         submission = LabSubmission(
@@ -147,10 +154,10 @@ def complete_lab_session(
     )
 
     if session is None:
-        raise ValueError("Lab session not found.")
+        raise LabSessionNotFoundError("Lab session not found.")
 
     if session.status != "active":
-        raise ValueError("This lab session is not active.")
+        raise LabSessionNotActiveError("This lab session is not active.")
 
     try:
         session.status = "completed"

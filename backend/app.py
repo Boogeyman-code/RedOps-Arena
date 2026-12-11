@@ -8,7 +8,10 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from backend.database import get_db
+from backend.database import get_db, engine, Base
+from backend.models.user import User  # noqa: F401 - required for Base.metadata
+from backend.models.lab import Lab, LabSession, LabSubmission  # noqa: F401 - required for Base.metadata
+from backend.api.lab_routes import router as lab_router
 
 
 # ==========================================
@@ -31,6 +34,9 @@ app = FastAPI(
     version="0.1.0"
 )
 
+Base.metadata.create_all(bind=engine)
+
+app.include_router(lab_router)
 
 # ==========================================
 # STATIC FILE CONFIGURATION
