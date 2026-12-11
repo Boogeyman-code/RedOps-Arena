@@ -1,0 +1,48 @@
+{
+  "manifest_schema_version": "1",
+  "lab": {
+    "slug": "authentication-session-management",
+    "title": "Authentication and Session Management",
+    "description": "Exercise weak credentials, password reset weaknesses and predictable sessions.",
+    "category": "Web VAPT",
+    "difficulty": "intermediate",
+    "estimated_duration_minutes": 75,
+    "vulnerability_category": "Authentication"
+  },
+  "release_version": "1.0.0",
+  "experience_mode": "individual",
+  "public_access": "authenticated",
+  "targets": [{
+    "service_key": "web",
+    "image_reference": "redops.local/redops-labs/auth-session:1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "image_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "internal_ports": [8080],
+    "health_check": {"protocol": "http", "path": "/health", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
+    "startup_order": 0
+  }],
+  "scope_entries": [{"service_key": "web", "host_alias": "lab.test", "ports": [8080], "allowed_paths": ["/", "/health", "/login", "/reset"]}],
+  "registered_validators": [{"validator_id": "session_flag", "validator_version": "1"}],
+  "objectives": [{
+    "objective_id": "demonstrate_auth_weakness",
+    "title": "Demonstrate Authentication Weakness",
+    "description": "Demonstrate weak credentials or reset behavior in the isolated application.",
+    "visibility": "visible",
+    "validator_id": "session_flag",
+    "validator_version": "1",
+    "validator_config": {"category": "authentication", "difficulty": "intermediate"},
+    "points": 150,
+    "remediation": "Use secure password hashing, rate limits, unpredictable reset codes and secure session cookies.",
+    "completion_criteria": ["Document authentication weakness", "Submit valid session flag"],
+    "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
+  }],
+  "hints": [{"hint_id": "auth_hint_1", "objective_id": "demonstrate_auth_weakness", "tier": 1, "text": "Test reset behavior and cookie scope independently.", "cost_points": 15}],
+  "resource_limits": {"cpu_millis": 1000, "memory_mb": 1024, "storage_mb": 1024, "pids": 128, "container_count": 1, "egress_allowed": false},
+  "session_lease": {"duration_minutes": 60, "max_extensions": 2, "extension_minutes": 30},
+  "education": {
+    "instructions": "Test weak credentials and password reset behavior only inside this lab.",
+    "evidence_requirements": ["Login request", "Reset request", "Response", "Root cause"],
+    "completion_criteria": ["Explain session weakness", "Explain reset weakness", "Provide remediation"],
+    "remediation": "Use Argon2 or bcrypt, secure random reset tokens and HttpOnly/Secure/SameSite cookies.",
+    "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
+  }
+}

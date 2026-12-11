@@ -1,10 +1,33 @@
 
-from datetime import datetime,timezone
+from datetime import datetime, timezone
+import json
+import hashlib
+import re
+import uuid
 
 from sqlalchemy.orm import Session
 
 from backend.models.user import User
-from backend.models.lab import Lab, LabSession, LabSubmission
+from backend.models.lab import (
+    Lab,
+    LabSession,
+    LabSubmission,
+    LabRelease,
+    LabTargetSpec,
+    LabScopeEntry,
+    LabObjective,
+    LabHint,
+    LabFinding,
+    LabEvidence,
+    LabObjectiveProgress,
+)
+from backend.lab_engine.manifest import (
+    LabManifest,
+    canonical_manifest_digest,
+    canonical_manifest_json,
+)
+from backend.lab_engine.validator_registry import validator_registry
+from pydantic import ValidationError
 from backend.lab_engine.services.exceptions import (
     LabNotFoundError,
     UserNotFoundError,
@@ -171,3 +194,423 @@ def complete_lab_session(
     except Exception:
         db.rollback()
         raise
+
+
+def validate_lab_manifest(manifest_data: dict) -> LabManifest:
+    """Strictly validate and normalize a version 1 lab manifest."""
+    try:
+        manifest = LabManifest.model_validate(manifest_data)
+    except ValidationError as error:
+        raise ValueError("Invalid lab manifest: " + error.json(include_url=False))
+
+    declared = [
+        (validator.validator_id, validator.validator_version)
+        for validator in manifest.registered_validators
+    ]
+    try:
+        validator_registry.validate_declared(declared)
+    except (KeyError, ValueError) as error:
+        raise ValueError(str(error))
+
+    for objective in manifest.objectives:
+        try:
+            objective.validator_config = validator_registry.validate_config(
+                objective.validator_id,
+                objective.validator_version,
+                objective.validator_config,
+            )
+        except Exception as error:
+            raise ValueError(
+                f"Invalid validator configuration for objective {objective.objective_id}: {error}"
+            )
+
+    return manifest
+
+
+def validate_target_and_scope(manifest: LabManifest) -> None:
+    target_ports = {
+        target.service_key: set(target.internal_ports)
+        for target in manifest.targets
+    }
+    for scope in manifest.scope_entries:
+        if scope.service_key not in target_ports:
+            raise ValueError("Scope entry references an unknown target.")
+        if not set(scope.ports).issubset(target_ports[scope.service_key]):
+            raise ValueError("Scope ports must belong to the target's internal ports.")
+
+
+def create_draft_release(
+    db: Session,
+    lab_id: int,
+    manifest_data: dict,
+) -> LabRelease:
+    lab = db.get(Lab, lab_id)
+    if lab is None:
+        raise LabNotFoundError("Lab not found.")
+
+    manifest = validate_lab_manifest(manifest_data)
+    validate_target_and_scope(manifest)
+
+    if manifest.lab.slug != lab.slug:
+        raise ValueError("Manifest lab identity must match the lab slug.")
+
+    digest = canonical_manifest_digest(manifest)
+    snapshot = canonical_manifest_json(manifest)
+
+    existing = (
+        db.query(LabRelease)
+        .filter(
+            LabRelease.lab_id == lab_id,
+            LabRelease.release_version == manifest.release_version,
+        )
+        .first()
+    )
+    if existing is not None:
+        raise ValueError("A release with this lab and version already exists.")
+
+    try:
+        release = LabRelease(
+            lab_id=lab_id,
+            release_version=manifest.release_version,
+            manifest_digest=digest,
+            manifest_snapshot=snapshot,
+            experience_mode=manifest.experience_mode,
+            public_access=manifest.public_access,
+            lifecycle_status="draft",
+        )
+        db.add(release)
+        db.flush()
+
+        for target in manifest.targets:
+            db.add(
+                LabTargetSpec(
+                    release_id=release.id,
+                    service_key=target.service_key,
+                    image_reference=target.image_reference,
+                    image_digest=target.image_digest,
+                    internal_port=target.internal_ports[0],
+                    health_check=target.health_check.model_dump(),
+                    startup_order=target.startup_order,
+                )
+            )
+
+        for scope in manifest.scope_entries:
+            db.add(
+                LabScopeEntry(
+                    release_id=release.id,
+                    service_key=scope.service_key,
+                    host_alias=scope.host_alias,
+                    ports=scope.ports,
+                    allowed_paths=scope.allowed_paths,
+                )
+            )
+
+        objectives_by_key = {}
+        for objective in manifest.objectives:
+            objective_row = LabObjective(
+                release_id=release.id,
+                objective_key=objective.objective_id,
+                title=objective.title,
+                description=objective.description,
+                visibility=objective.visibility,
+                validator_id=objective.validator_id,
+                validator_version=objective.validator_version,
+                validator_config=objective.validator_config,
+                points=objective.points,
+            )
+            db.add(objective_row)
+            db.flush()
+            objectives_by_key[objective.objective_id] = objective_row
+
+        for hint in manifest.hints:
+            db.add(
+                LabHint(
+                    release_id=release.id,
+                    objective_id=objectives_by_key[hint.objective_id].id,
+                    hint_key=hint.hint_id,
+                    tier=hint.tier,
+                    text=hint.text,
+                    cost_points=hint.cost_points,
+                )
+            )
+
+        db.commit()
+        db.refresh(release)
+        return release
+    except Exception:
+        db.rollback()
+        raise
+
+
+def publish_release(db: Session, release_id: int) -> LabRelease:
+    release = db.get(LabRelease, release_id)
+    if release is None:
+        raise LabNotFoundError("Lab release not found.")
+    if release.lifecycle_status == "published":
+        return release
+    if release.lifecycle_status == "archived":
+        raise ValueError("Archived lab releases cannot be published.")
+
+    manifest = validate_lab_manifest(json.loads(release.manifest_snapshot))
+    validate_target_and_scope(manifest)
+    try:
+        release.published_at = datetime.now(timezone.utc)
+        release.lifecycle_status = "published"
+        db.commit()
+        db.refresh(release)
+        return release
+    except Exception:
+        db.rollback()
+        raise
+
+
+def archive_release(db: Session, release_id: int) -> LabRelease:
+    release = db.get(LabRelease, release_id)
+    if release is None:
+        raise LabNotFoundError("Lab release not found.")
+    try:
+        release.archived_at = datetime.now(timezone.utc)
+        release.lifecycle_status = "archived"
+        db.commit()
+        db.refresh(release)
+        return release
+    except Exception:
+        db.rollback()
+        raise
+
+
+def modify_published_release(release: LabRelease, **changes) -> None:
+    if release.lifecycle_status == "published":
+        raise ValueError("Published lab releases are immutable.")
+    for name, value in changes.items():
+        setattr(release, name, value)
+
+
+def list_releases(db: Session, lab_id: int = None, lifecycle_status: str = None) -> list[LabRelease]:
+    query = db.query(LabRelease)
+    if lab_id is not None:
+        query = query.filter(LabRelease.lab_id == lab_id)
+    if lifecycle_status is not None:
+        query = query.filter(LabRelease.lifecycle_status == lifecycle_status)
+    return query.order_by(LabRelease.id.asc()).all()
+
+
+def get_release(db: Session, release_id: int) -> LabRelease:
+    release = db.get(LabRelease, release_id)
+    if release is None:
+        raise LabNotFoundError("Lab release not found.")
+    return release
+
+
+def learner_visible_release(release: LabRelease) -> dict:
+    """Return learner-safe release data with hidden objectives and validators removed."""
+    manifest = json.loads(release.manifest_snapshot)
+    visible_objectives = [
+        {
+            "objective_id": objective["objective_id"],
+            "title": objective["title"],
+            "description": objective["description"],
+            "points": objective["points"],
+            "remediation": objective.get("remediation", ""),
+            "completion_criteria": objective.get("completion_criteria", []),
+            "references": objective.get("references", []),
+        }
+        for objective in manifest["objectives"]
+        if objective["visibility"] == "visible"
+    ]
+    visible_objective_ids = {
+        objective["objective_id"] for objective in manifest["objectives"]
+        if objective["visibility"] == "visible"
+    }
+    hints = [
+        {
+            "hint_id": hint["hint_id"],
+            "objective_id": hint["objective_id"],
+            "tier": hint["tier"],
+            "cost_points": hint["cost_points"],
+        }
+        for hint in manifest["hints"]
+        if hint["objective_id"] in visible_objective_ids
+    ]
+    return {
+        "lab": manifest["lab"],
+        "release_version": manifest["release_version"],
+        "experience_mode": manifest["experience_mode"],
+        "scope_entries": manifest["scope_entries"],
+        "objectives": visible_objectives,
+        "hints": hints,
+        "resource_limits": manifest["resource_limits"],
+        "session_lease": manifest["session_lease"],
+        "education": manifest.get("education", {}),
+    }
+
+
+def submit_lab_finding(
+    db: Session,
+    user_id: int,
+    session_id: int,
+    title: str,
+    description: str,
+    severity: str,
+    affected_asset: str | None = None,
+    impact: str | None = None,
+    remediation: str | None = None,
+    reproduction_steps: str | None = None,
+    administrator: bool = False,
+) -> LabFinding:
+    query = db.query(LabSession).filter(LabSession.id == session_id)
+    if not administrator:
+        query = query.filter(LabSession.user_id == user_id)
+    session = query.first()
+    if session is None:
+        raise LabSessionNotFoundError("Lab session not found.")
+    finding = LabFinding(
+        session_id=session_id,
+        title=title,
+        description=description,
+        severity=severity,
+        affected_asset=affected_asset,
+        impact=impact,
+        remediation=remediation,
+        reproduction_steps=reproduction_steps,
+        evaluation_status="pending",
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    db.add(finding)
+    db.commit()
+    db.refresh(finding)
+    return finding
+
+
+def submit_lab_evidence(
+    db: Session,
+    user_id: int,
+    session_id: int,
+    evidence_type: str,
+    content: str,
+    content_type: str = "text/plain",
+    finding_id: int | None = None,
+    administrator: bool = False,
+) -> LabEvidence:
+    query = db.query(LabSession).filter(LabSession.id == session_id)
+    if not administrator:
+        query = query.filter(LabSession.user_id == user_id)
+    session = query.first()
+    if session is None:
+        raise LabSessionNotFoundError("Lab session not found.")
+
+    if finding_id is not None:
+        finding = db.get(LabFinding, finding_id)
+        if finding is None or finding.session_id != session_id:
+            raise LabSessionNotFoundError("Lab finding not found.")
+
+    if len(content.encode("utf-8")) > 65536:
+        raise ValueError("Evidence content exceeds the 64 KiB limit.")
+    if any(ord(character) < 32 and character not in "\t\r\n" for character in content):
+        raise ValueError("Evidence contains disallowed control characters.")
+    normalized = content.replace("\r\n", "\n")
+    encoded = normalized.encode("utf-8")
+    storage_key = (
+        f"private/sessions/{session_id}/"
+        f"{finding_id or 'unlinked'}/{uuid.uuid4().hex}.txt"
+    )
+    evidence = LabEvidence(
+        session_id=session_id,
+        finding_id=finding_id,
+        evidence_type=evidence_type,
+        private_storage_key=storage_key,
+        sha256_digest=hashlib.sha256(encoded).hexdigest(),
+        byte_size=len(encoded),
+        content_type=content_type,
+        content_text=normalized,
+        uploaded_at=datetime.now(timezone.utc),
+        retention_expires_at=None,
+    )
+    db.add(evidence)
+    db.commit()
+    db.refresh(evidence)
+    return evidence
+
+
+def submit_lab_challenge(
+    db: Session,
+    user_id: int,
+    session_id: int,
+    objective_id: str,
+    submitted_flag: str,
+    administrator: bool = False,
+) -> LabObjectiveProgress:
+    query = db.query(LabSession).filter(LabSession.id == session_id)
+    if not administrator:
+        query = query.filter(LabSession.user_id == user_id)
+    session = query.first()
+    if session is None:
+        raise LabSessionNotFoundError("Lab session not found.")
+    if session.release is None:
+        raise ValueError("Historical sessions have no release challenge.")
+
+    objective = (
+        db.query(LabObjective)
+        .filter(
+            LabObjective.release_id == session.release_id,
+            LabObjective.objective_key == objective_id,
+        )
+        .first()
+    )
+    if objective is None:
+        raise LabNotFoundError("Lab objective not found.")
+
+    registered = validator_registry.get(
+        objective.validator_id,
+        objective.validator_version,
+    )
+    if objective.validator_id != "session_flag":
+        raise ValueError("Objective is not a server-side challenge flag.")
+
+    context = dict(objective.validator_config)
+    context.update(
+        {
+            "session_id": session_id,
+            "submitted_flag": submitted_flag,
+        }
+    )
+    result = registered.implementation(context)
+
+    progress = (
+        db.query(LabObjectiveProgress)
+        .filter(
+            LabObjectiveProgress.session_id == session_id,
+            LabObjectiveProgress.objective_id == objective.id,
+            LabObjectiveProgress.attempt == 1,
+        )
+        .first()
+    )
+    if progress is None:
+        progress = LabObjectiveProgress(
+            session_id=session_id,
+            objective_id=objective.id,
+            attempt=1,
+            lifecycle_status=result.status,
+            validated_at=datetime.now(timezone.utc),
+            score=objective.points if result.status == "pass" else 0,
+            validator_result={
+                "status": result.status,
+                "reason_code": result.reason_code,
+                "rubric_version": result.rubric_version,
+            },
+        )
+        db.add(progress)
+    else:
+        progress.lifecycle_status = result.status
+        progress.validated_at = datetime.now(timezone.utc)
+        progress.score = objective.points if result.status == "pass" else 0
+        progress.validator_result = {
+            "status": result.status,
+            "reason_code": result.reason_code,
+            "rubric_version": result.rubric_version,
+        }
+        progress.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(progress)
+    return progress

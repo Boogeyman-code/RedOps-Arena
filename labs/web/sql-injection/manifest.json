@@ -1,0 +1,63 @@
+{
+  "manifest_schema_version": "1",
+  "lab": {
+    "slug": "sql-injection-basics",
+    "title": "SQL Injection Basics",
+    "description": "Find and demonstrate SQL injection in a deliberately vulnerable product search.",
+    "category": "Web VAPT",
+    "difficulty": "beginner",
+    "estimated_duration_minutes": 45,
+    "vulnerability_category": "SQL Injection"
+  },
+  "release_version": "1.0.0",
+  "experience_mode": "individual",
+  "public_access": "authenticated",
+  "targets": [{
+    "service_key": "web",
+    "image_reference": "redops.local/redops-labs/sql-injection:1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "image_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "internal_ports": [8080],
+    "health_check": {
+      "protocol": "http", "path": "/health", "port": 8080,
+      "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3
+    },
+    "startup_order": 0
+  }],
+  "scope_entries": [{
+    "service_key": "web", "host_alias": "lab.test", "ports": [8080],
+    "allowed_paths": ["/", "/health", "/products"]
+  }],
+  "registered_validators": [{"validator_id": "session_flag", "validator_version": "1"}],
+  "objectives": [{
+    "objective_id": "demonstrate_sqli",
+    "title": "Demonstrate SQL Injection",
+    "description": "Use the product search parameter to alter the database query and demonstrate unauthorized result disclosure.",
+    "visibility": "visible",
+    "validator_id": "session_flag",
+    "validator_version": "1",
+    "validator_config": {"category": "sqli", "difficulty": "beginner"},
+    "points": 100,
+    "remediation": "Use parameterized SQL queries and never concatenate learner-controlled input into SQL.",
+    "completion_criteria": ["Submit a valid server-issued session flag"],
+    "references": ["https://owasp.org/www-community/attacks/SQL_Injection"]
+  }],
+  "hints": [{
+    "hint_id": "sqli_hint_1",
+    "objective_id": "demonstrate_sqli",
+    "tier": 1,
+    "text": "Test whether the search parameter changes the SQL result set.",
+    "cost_points": 10
+  }],
+  "resource_limits": {
+    "cpu_millis": 1000, "memory_mb": 1024, "storage_mb": 1024,
+    "pids": 128, "container_count": 1, "egress_allowed": false
+  },
+  "session_lease": {"duration_minutes": 60, "max_extensions": 2, "extension_minutes": 30},
+  "education": {
+    "instructions": "Open the product search through the authorized lab gateway. Observe normal and altered search behavior.",
+    "evidence_requirements": ["HTTP request", "HTTP response", "Reproduction steps"],
+    "completion_criteria": ["Document root cause", "Demonstrate impact", "Submit remediation"],
+    "remediation": "Use bound parameters, least-privilege database accounts and generic error handling.",
+    "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
+  }
+}

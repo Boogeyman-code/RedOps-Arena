@@ -1,0 +1,48 @@
+{
+  "manifest_schema_version": "1",
+  "lab": {
+    "slug": "idor-broken-access-control",
+    "title": "IDOR and Broken Access Control",
+    "description": "Identify object-level authorization failures in user and order APIs.",
+    "category": "Web VAPT",
+    "difficulty": "intermediate",
+    "estimated_duration_minutes": 75,
+    "vulnerability_category": "Broken Access Control"
+  },
+  "release_version": "1.0.0",
+  "experience_mode": "individual",
+  "public_access": "authenticated",
+  "targets": [{
+    "service_key": "web",
+    "image_reference": "redops.local/redops-labs/idor:1@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "image_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "internal_ports": [8080],
+    "health_check": {"protocol": "http", "path": "/health", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
+    "startup_order": 0
+  }],
+  "scope_entries": [{"service_key": "web", "host_alias": "lab.test", "ports": [8080], "allowed_paths": ["/", "/health", "/api/users", "/api/orders"]}],
+  "registered_validators": [{"validator_id": "session_flag", "validator_version": "1"}],
+  "objectives": [{
+    "objective_id": "demonstrate_idor",
+    "title": "Demonstrate Object-Level Authorization Failure",
+    "description": "Access records belonging to another fictional account through predictable object identifiers.",
+    "visibility": "visible",
+    "validator_id": "session_flag",
+    "validator_version": "1",
+    "validator_config": {"category": "idor", "difficulty": "intermediate"},
+    "points": 150,
+    "remediation": "Perform server-side object authorization for every object and action.",
+    "completion_criteria": ["Document unauthorized object access", "Submit valid session flag"],
+    "references": ["https://owasp.org/Top10/A01_2021-Broken_Access_Control/"]
+  }],
+  "hints": [{"hint_id": "idor_hint_1", "objective_id": "demonstrate_idor", "tier": 1, "text": "Enumerate stable object identifiers and compare ownership.", "cost_points": 15}],
+  "resource_limits": {"cpu_millis": 1000, "memory_mb": 1024, "storage_mb": 1024, "pids": 128, "container_count": 1, "egress_allowed": false},
+  "session_lease": {"duration_minutes": 60, "max_extensions": 2, "extension_minutes": 30},
+  "education": {
+    "instructions": "Enumerate user and order objects. Every request must remain inside the lab gateway scope.",
+    "evidence_requirements": ["Affected endpoint", "HTTP request", "HTTP response", "Impact"],
+    "completion_criteria": ["Identify missing authorization", "Demonstrate horizontal access", "Recommend ownership checks"],
+    "remediation": "Authorize each requested object against the authenticated principal at the server.",
+    "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "manifest_schema_version": "1",
+  "lab": {
+    "slug": "file-upload-vulnerabilities",
+    "title": "File Upload Vulnerabilities",
+    "description": "Test unrestricted upload validation and unsafe file retrieval.",
+    "category": "Web VAPT",
+    "difficulty": "intermediate",
+    "estimated_duration_minutes": 60,
+    "vulnerability_category": "Insecure File Upload"
+  },
+  "release_version": "1.0.0",
+  "experience_mode": "individual",
+  "public_access": "authenticated",
+  "targets": [{
+    "service_key": "web",
+    "image_reference": "redops.local/redops-labs/file-upload:1@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "image_digest": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "internal_ports": [8080],
+    "health_check": {"protocol": "http", "path": "/health", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
+    "startup_order": 0
+  }],
+  "scope_entries": [{"service_key": "web", "host_alias": "lab.test", "ports": [8080], "allowed_paths": ["/", "/health", "/upload", "/files"]}],
+  "registered_validators": [{"validator_id": "session_flag", "validator_version": "1"}],
+  "objectives": [{
+    "objective_id": "demonstrate_upload",
+    "title": "Demonstrate Unsafe File Upload",
+    "description": "Upload and retrieve a dangerous or unauthorized file type through the lab.",
+    "visibility": "visible",
+    "validator_id": "session_flag",
+    "validator_version": "1",
+    "validator_config": {"category": "file-upload", "difficulty": "intermediate"},
+    "points": 150,
+    "remediation": "Allowlist extensions and MIME types, store outside web roots and regenerate server-owned names.",
+    "completion_criteria": ["Demonstrate accepted unsafe file", "Submit valid session flag"],
+    "references": ["https://owasp.org/www-community/vulnerabilities/Unrestricted_File_Upload"]
+  }],
+  "hints": [{"hint_id": "upload_hint_1", "objective_id": "demonstrate_upload", "tier": 1, "text": "Test both the upload response and the file retrieval route.", "cost_points": 15}],
+  "resource_limits": {"cpu_millis": 1000, "memory_mb": 1024, "storage_mb": 1024, "pids": 128, "container_count": 1, "egress_allowed": false},
+  "session_lease": {"duration_minutes": 60, "max_extensions": 2, "extension_minutes": 30},
+  "education": {
+    "instructions": "Upload files with different names and types, then test retrieval. Do not upload real secrets or execute uploaded content outside the lab.",
+    "evidence_requirements": ["Upload request", "Response", "Retrieval response", "Remediation"],
+    "completion_criteria": ["Identify missing validation", "Demonstrate unsafe acceptance", "Recommend secure storage"],
+    "remediation": "Generate random server names, validate content safely and serve uploads from non-executable private storage.",
+    "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
+  }
+}

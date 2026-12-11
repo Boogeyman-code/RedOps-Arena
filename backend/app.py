@@ -9,9 +9,14 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.database import get_db, engine, Base
-from backend.models.user import User  # noqa: F401 - required for Base.metadata
-from backend.models.lab import Lab, LabSession, LabSubmission  # noqa: F401 - required for Base.metadata
+from backend.models.user import User  # noqa: F401
+from backend.models.auth_session import AuthSession  # noqa: F401
+from backend.models.lab import Lab, LabSession, LabSubmission  # noqa: F401
+from backend.api.auth_routes import router as auth_router
 from backend.api.lab_routes import router as lab_router
+from backend.config import settings
+from backend.lab_engine.runtime import DockerRuntimeProvider, FakeRuntimeProvider
+from backend.lab_engine.gateway import router as gateway_router
 
 
 # ==========================================
@@ -36,7 +41,19 @@ app = FastAPI(
 
 Base.metadata.create_all(bind=engine)
 
+app.include_router(auth_router)
 app.include_router(lab_router)
+app.include_router(gateway_router)
+if settings.runtime_provider == "docker":
+    app.state.runtime_provider = DockerRuntimeProvider(
+        base_url=settings.docker_base_url,
+        max_concurrent_envs=settings.docker_max_concurrent_envs,
+        max_user_envs=settings.docker_max_user_envs,
+        read_only_rootfs=settings.docker_read_only_rootfs,
+        default_user=settings.docker_default_user,
+    )
+else:
+    app.state.runtime_provider = FakeRuntimeProvider()
 
 # ==========================================
 # STATIC FILE CONFIGURATION
