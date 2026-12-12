@@ -1,0 +1,35 @@
+services:
+  redops:
+    user: "0:0"
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      REDOPS_ENVIRONMENT: "${REDOPS_ENVIRONMENT:-development}"
+      REDOPS_DATABASE_URL: "sqlite:////app/database/redops.db"
+      REDOPS_SECRET_KEY: "${REDOPS_SECRET_KEY:-}"
+      REDOPS_SESSION_TTL_SECONDS: "${REDOPS_SESSION_TTL_SECONDS:-28800}"
+      REDOPS_SECURE_COOKIES: "${REDOPS_SECURE_COOKIES:-false}"
+      REDOPS_RUNTIME_PROVIDER: "${REDOPS_RUNTIME_PROVIDER:-docker}"
+      REDOPS_EVIDENCE_DIR: "/app/private/evidence"
+    volumes:
+      - redops-data:/app/database
+      - redops-evidence:/app/private/evidence
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  redops-data:
+  redops-evidence:

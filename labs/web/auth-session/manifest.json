@@ -9,15 +9,15 @@
     "estimated_duration_minutes": 75,
     "vulnerability_category": "Authentication"
   },
-  "release_version": "1.0.0",
+  "release_version": "1.0.2",
   "experience_mode": "individual",
   "public_access": "authenticated",
   "targets": [{
     "service_key": "web",
-    "image_reference": "redops.local/redops-labs/auth-session:1@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-    "image_digest": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "image_reference": "redops.local/redops-labs/auth-session:1@sha256:ae67f256be40deab3679c16012da2043092791770043eef7c3181888bf969bc3",
+    "image_digest": "sha256:ae67f256be40deab3679c16012da2043092791770043eef7c3181888bf969bc3",
     "internal_ports": [8080],
-    "health_check": {"protocol": "http", "path": "/health", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
+    "health_check": {"protocol": "tcp", "path": "/", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
     "startup_order": 0
   }],
   "scope_entries": [{"service_key": "web", "host_alias": "lab.test", "ports": [8080], "allowed_paths": ["/", "/health", "/login", "/reset"]}],

@@ -68,6 +68,11 @@ class Settings:
         ).strip()
         if not re.fullmatch(r"[0-9]+:[0-9]+", self.docker_default_user):
             raise ValueError("REDOPS_DOCKER_DEFAULT_USER must be a numeric uid:gid.")
+        evidence_dir = os.getenv(
+            "REDOPS_EVIDENCE_DIR",
+            str(PROJECT_ROOT / "private" / "evidence"),
+        ).strip()
+        self.evidence_dir = Path(evidence_dir)
 
 
 settings = Settings()

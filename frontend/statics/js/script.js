@@ -78,6 +78,7 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("topbar-username").textContent = currentUser ? username : "Sign in";
         document.getElementById("topbar-role").textContent = currentUser ? role : "Account";
         document.getElementById("topbar-avatar").textContent = avatar;
+        document.getElementById("admin-nav").hidden = !currentUser || currentUser.role !== "admin";
         document.getElementById("account-username").textContent = username;
         document.getElementById("account-role").textContent = role;
         document.getElementById("profile-button").setAttribute(
@@ -184,12 +185,20 @@ document.addEventListener("DOMContentLoaded", () => {
             const bottom = document.createElement("div");
             bottom.className = "lab-card-bottom";
             bottom.append(createBadge(lab.difficulty || "unspecified", "difficulty-badge"));
+            if (lab.release_version) {
+                bottom.append(createBadge(`v${lab.release_version}`, "difficulty-badge"));
+            }
 
-            if (status === "published" && Number.isInteger(Number(lab.id)) && Number(lab.id) > 0) {
+            if (
+                status === "published"
+                && Number.isInteger(Number(lab.id))
+                && Number.isInteger(Number(lab.release_id))
+                && Number(lab.id) > 0
+            ) {
                 const startButton = document.createElement("button");
                 startButton.className = "button button-primary start-button";
                 startButton.type = "button";
-                startButton.textContent = "Create session";
+                startButton.textContent = "Launch runtime";
                 startButton.addEventListener("click", () => startLab(lab, startButton));
                 bottom.append(startButton);
             } else {
@@ -232,6 +241,8 @@ document.addEventListener("DOMContentLoaded", () => {
             currentUser = await readJsonResponse(response, "Unable to verify your account.");
             updateAccountDisplay();
             await loadLabs();
+            await loadProgress();
+            await loadAdmin();
         } catch (error) {
             currentUser = null;
             updateAccountDisplay();
@@ -272,6 +283,8 @@ document.addEventListener("DOMContentLoaded", () => {
             authDialog.close();
             setFeedback(`Signed in as ${currentUser.username}.`, "success");
             await loadLabs();
+            await loadProgress();
+            await loadAdmin();
         } catch (error) {
             setAuthFeedback(getErrorMessage(error, fallback), "error");
         }
@@ -285,12 +298,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const originalLabel = button.textContent;
         button.disabled = true;
-        button.textContent = "Creating session...";
+        button.textContent = "Starting runtime...";
         setFeedback("", "");
 
         try {
             const result = await requestJson(
-                `/api/labs/${encodeURIComponent(lab.id)}/start`,
+                `/api/labs/${encodeURIComponent(lab.id)}/releases/${encodeURIComponent(lab.release_id)}/start`,
                 {
                     method: "POST",
                     headers: {
@@ -298,25 +311,242 @@ document.addEventListener("DOMContentLoaded", () => {
                         [csrfHeaderName]: csrfToken
                     }
                 },
-                "The lab session could not be created."
+                "The lab runtime could not be started."
             );
 
-            if (!result || !Number.isInteger(Number(result.id))) {
-                throw new Error("The lab API returned an invalid session response.");
+            if (!result || !Number.isInteger(Number(result.session_id))) {
+                throw new Error("The lab API returned an invalid lifecycle response.");
             }
 
-            button.textContent = `Session created · #${result.id}`;
+            button.textContent = `Runtime ${String(result.environment_status).replaceAll("_", " ")}`;
             button.disabled = false;
-            setFeedback(`Session #${result.id} is recorded. An interactive lab runtime is not connected yet.`, "success");
+            const runtimeMessage = result.fake_target
+                ? `Session #${result.session_id} is running in the FakeRuntimeProvider. No external target is available in this mode.`
+                : `Session #${result.session_id} is ${result.environment_status}.`;
+            setFeedback(runtimeMessage, "success");
+            await openSessionWorkspace(result.session_id, lab);
         } catch (error) {
             button.disabled = false;
             button.textContent = originalLabel;
-            setFeedback(getErrorMessage(error, "Unable to create the lab session."), "error");
+            setFeedback(getErrorMessage(error, "Unable to start the lab runtime."), "error");
             if (error.status === 401) {
                 currentUser = null;
                 updateAccountDisplay();
                 openAuthDialog("login");
             }
+        }
+    }
+
+    async function openSessionWorkspace(sessionId, lab) {
+        const progressCard = document.getElementById("progress-card");
+        progressCard.replaceChildren();
+
+        const heading = document.createElement("div");
+        const title = document.createElement("h3");
+        title.textContent = `Session #${sessionId} · ${lab.title || "Lab"}`;
+        const summary = document.createElement("p");
+        summary.textContent = "Loading objectives and assessment…";
+        heading.append(title, summary);
+        progressCard.append(heading);
+
+        try {
+            const [assessment, findings, evidence] = await Promise.all([
+                requestJson(
+                    `/api/labs/sessions/${encodeURIComponent(sessionId)}/assessment`,
+                    { headers: { Accept: "application/json" } },
+                    "Unable to load assessment."
+                ),
+                requestJson(
+                    `/api/labs/sessions/${encodeURIComponent(sessionId)}/findings`,
+                    { headers: { Accept: "application/json" } },
+                    "Unable to load findings."
+                ).catch(() => []),
+                requestJson(
+                    `/api/labs/sessions/${encodeURIComponent(sessionId)}/evidence`,
+                    { headers: { Accept: "application/json" } },
+                    "Unable to load evidence."
+                ).catch(() => []),
+            ]);
+
+            summary.textContent =
+                `${assessment.completed_objectives}/${assessment.total_objectives} objectives complete · ` +
+                `${assessment.earned_score}/${assessment.total_score} points · ` +
+                `${findings.length} findings · ${evidence.length} evidence items`;
+
+            assessment.objectives.forEach((objective) => {
+                const objectiveRow = document.createElement("div");
+                objectiveRow.className = "workspace-row";
+                objectiveRow.innerHTML =
+                    `<strong>${objective.title}</strong>` +
+                    `<span>${objective.status} · ${objective.score}/${objective.points} points</span>`;
+                progressCard.append(objectiveRow);
+
+                if (objective.status !== "pass") {
+                    const form = document.createElement("form");
+                    form.className = "workspace-form";
+                    form.innerHTML =
+                        `<label>Challenge flag for ${objective.objective_id}</label>` +
+                        `<input name="flag" type="text" minlength="8" maxlength="128" required>` +
+                        `<button type="submit" class="button button-primary">Submit flag</button>`;
+                    form.addEventListener("submit", async (event) => {
+                        event.preventDefault();
+                        const flag = new FormData(form).get("flag");
+                        try {
+                            const result = await requestJson(
+                                `/api/labs/sessions/${encodeURIComponent(sessionId)}/objectives/${encodeURIComponent(objective.objective_id)}/challenge`,
+                                {
+                                    method: "POST",
+                                    headers: {
+                                        Accept: "application/json",
+                                        "Content-Type": "application/json",
+                                        [csrfHeaderName]: csrfToken,
+                                    },
+                                    body: JSON.stringify({ flag }),
+                                },
+                                "Unable to submit challenge."
+                            );
+                            setFeedback(
+                                `Challenge ${result.status}: ${result.reason_code || "validated"} (${result.score} points).`,
+                                result.status === "pass" ? "success" : "info"
+                            );
+                            await openSessionWorkspace(sessionId, lab);
+                        } catch (error) {
+                            setFeedback(getErrorMessage(error, "Unable to submit challenge."), "error");
+                        }
+                    });
+                    progressCard.append(form);
+                }
+            });
+
+            const evidenceForm = document.createElement("form");
+            evidenceForm.className = "workspace-form";
+            evidenceForm.innerHTML =
+                `<label>Evidence type</label>` +
+                `<select name="evidence_type"><option value="text">Text</option><option value="http_request">HTTP request</option><option value="http_response">HTTP response</option></select>` +
+                `<label>Evidence content</label><textarea name="content" minlength="1" maxlength="65536" required></textarea>` +
+                `<button type="submit" class="button button-primary">Submit evidence</button>`;
+            evidenceForm.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                const payload = Object.fromEntries(new FormData(evidenceForm).entries());
+                try {
+                    await requestJson(
+                        `/api/labs/sessions/${encodeURIComponent(sessionId)}/evidence`,
+                        {
+                            method: "POST",
+                            headers: {
+                                Accept: "application/json",
+                                "Content-Type": "application/json",
+                                [csrfHeaderName]: csrfToken,
+                            },
+                            body: JSON.stringify({
+                                evidence_type: payload.evidence_type,
+                                content: payload.content,
+                                content_type: "text/plain",
+                            }),
+                        },
+                        "Unable to submit evidence."
+                    );
+                    setFeedback("Evidence submitted.", "success");
+                    await openSessionWorkspace(sessionId, lab);
+                } catch (error) {
+                    setFeedback(getErrorMessage(error, "Unable to submit evidence."), "error");
+                }
+            });
+            progressCard.append(evidenceForm);
+        } catch (error) {
+            summary.textContent = getErrorMessage(error, "Unable to load session workspace.");
+        }
+    }
+
+    async function loadProgress() {
+        if (!currentUser) {
+            return;
+        }
+        try {
+            const sessions = await requestJson(
+                "/api/labs/sessions",
+                { headers: { Accept: "application/json" } },
+                "Unable to load your lab sessions."
+            );
+            const activeCount = sessions.filter((session) => session.status === "active").length;
+            const completedCount = sessions.filter((session) => session.status === "completed").length;
+            document.getElementById("active-sessions-count").textContent = String(activeCount);
+            document.getElementById("completed-labs-count").textContent = String(completedCount);
+
+            let earned = 0;
+            let total = 0;
+            const assessments = [];
+            for (const session of sessions) {
+                const assessment = await requestJson(
+                    `/api/labs/sessions/${encodeURIComponent(session.id)}/assessment`,
+                    { headers: { Accept: "application/json" } },
+                    "Unable to load session assessment."
+                );
+                assessments.push(assessment);
+                earned += Number(assessment.earned_score || 0);
+                total += Number(assessment.total_score || 0);
+            }
+            document.getElementById("learning-progress-count").textContent =
+                total > 0 ? `${earned}/${total}` : "0";
+
+            const progressCard = document.getElementById("progress-card");
+            if (assessments.length === 0) {
+                progressCard.querySelector("h3").textContent = "No lab sessions yet";
+                progressCard.querySelector("p").textContent =
+                    "Launch a published lab to begin tracking objectives and evidence.";
+                return;
+            }
+            const summary = assessments.map((assessment) =>
+                `Session #${assessment.session_id}: ${assessment.completed_objectives}/${assessment.total_objectives} objectives, ${assessment.earned_score}/${assessment.total_score} points`
+            ).join(" · ");
+            progressCard.querySelector("h3").textContent = "Your latest learning activity";
+            progressCard.querySelector("p").textContent = summary;
+        } catch (error) {
+            setFeedback(getErrorMessage(error, "Unable to load learning progress."), "error");
+        }
+    }
+
+    async function loadAdmin() {
+        if (!currentUser || currentUser.role !== "admin") {
+            document.getElementById("admin").hidden = true;
+            return;
+        }
+        try {
+            const metrics = await requestJson(
+                "/api/labs/admin/metrics",
+                { headers: { Accept: "application/json" } },
+                "Unable to load platform metrics."
+            );
+            const metricGrid = document.getElementById("admin-metrics");
+            metricGrid.replaceChildren();
+            for (const [label, value] of Object.entries(metrics)) {
+                const card = document.createElement("article");
+                card.className = "stat-card";
+                card.innerHTML = `<div class="stat-label">${label.replaceAll("_", " ")}</div><p class="stat-value">${value}</p>`;
+                metricGrid.append(card);
+            }
+
+            const users = await requestJson(
+                "/api/auth/users",
+                { headers: { Accept: "application/json" } },
+                "Unable to load users."
+            );
+            document.getElementById("admin-users").querySelector("p").textContent =
+                users.map((user) => `${user.username} (${user.role})`).join(" · ");
+
+            const sessions = await requestJson(
+                "/api/labs/admin/sessions",
+                { headers: { Accept: "application/json" } },
+                "Unable to load lab sessions."
+            );
+            document.getElementById("admin-sessions").querySelector("p").textContent =
+                sessions.length
+                    ? sessions.map((session) =>
+                        `#${session.id} user ${session.user_id}: ${session.status}`
+                    ).join(" · ")
+                    : "No lab sessions recorded.";
+        } catch (error) {
+            setFeedback(getErrorMessage(error, "Unable to load administration data."), "error");
         }
     }
 
@@ -338,7 +568,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         try {
             const result = await requestJson(
-                "/api/labs/",
+                "/api/labs/releases",
                 { headers: { Accept: "application/json" } },
                 "The lab catalogue could not be loaded."
             );
@@ -346,7 +576,17 @@ document.addEventListener("DOMContentLoaded", () => {
                 throw new Error("The lab API returned an unexpected response.");
             }
 
-            labs = result;
+            labs = result.map((release) => ({
+                id: release.lab_id,
+                release_id: release.id,
+                slug: release.lab_slug,
+                title: release.lab_title,
+                description: release.lab_description,
+                category: release.lab_category,
+                difficulty: release.lab_difficulty,
+                status: "published",
+                release_version: release.release_version
+            }));
             labsLoaded = true;
             const publishedCount = labs.filter((lab) => String(lab.status).toLowerCase() === "published").length;
             publishedLabsCount.textContent = String(publishedCount);
@@ -422,6 +662,70 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     document.getElementById("settings-nav").addEventListener("click", () => openAuthDialog("login"));
+    document.getElementById("admin-nav").addEventListener("click", async () => {
+        document.getElementById("admin").hidden = false;
+        await loadAdmin();
+        document.getElementById("admin").scrollIntoView({ behavior: "smooth" });
+        setSidebarOpen(false);
+    });
+    document.getElementById("import-catalogue-button").addEventListener("click", async () => {
+        try {
+            const result = await requestJson(
+                "/api/labs/releases/import/catalogue",
+                {
+                    method: "POST",
+                    headers: {
+                        Accept: "application/json",
+                        [csrfHeaderName]: csrfToken,
+                    },
+                },
+                "Unable to import the lab catalogue."
+            );
+            setFeedback(`Imported or reconciled ${result.length} lab releases.`, "success");
+            await loadAdmin();
+            await loadLabs();
+        } catch (error) {
+            setFeedback(getErrorMessage(error, "Unable to import the lab catalogue."), "error");
+        }
+    });
+    document.getElementById("reconcile-button").addEventListener("click", async () => {
+        try {
+            await requestJson(
+                "/api/labs/lifecycle/reconcile",
+                {
+                    method: "POST",
+                    headers: {
+                        Accept: "application/json",
+                        [csrfHeaderName]: csrfToken,
+                    },
+                },
+                "Unable to reconcile lifecycle state."
+            );
+            setFeedback("Lifecycle reconciliation completed.", "success");
+            await loadAdmin();
+        } catch (error) {
+            setFeedback(getErrorMessage(error, "Unable to reconcile lifecycle state."), "error");
+        }
+    });
+    document.getElementById("cleanup-evidence-button").addEventListener("click", async () => {
+        try {
+            const result = await requestJson(
+                "/api/labs/admin/evidence/cleanup",
+                {
+                    method: "POST",
+                    headers: {
+                        Accept: "application/json",
+                        [csrfHeaderName]: csrfToken,
+                    },
+                },
+                "Unable to clean expired evidence."
+            );
+            setFeedback(`Removed ${result.removed} expired evidence records.`, "success");
+            await loadAdmin();
+        } catch (error) {
+            setFeedback(getErrorMessage(error, "Unable to clean expired evidence."), "error");
+        }
+    });
     document.getElementById("profile-button").addEventListener("click", () => openAuthDialog("login"));
     document.getElementById("auth-close").addEventListener("click", () => authDialog.close());
     document.getElementById("logout-button").addEventListener("click", signOut);

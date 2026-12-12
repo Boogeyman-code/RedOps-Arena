@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import importlib.util
+import base64
 from pathlib import Path
 import shutil
 import sqlite3
@@ -16,6 +17,7 @@ from backend.config import settings
 from backend.lab_engine.manifest import LabManifest
 from backend.lab_engine.services.lab_service import (
     create_draft_release,
+    delete_lab_evidence,
     learner_visible_release,
     publish_release,
     submit_lab_challenge,
@@ -241,6 +243,49 @@ def test_phase5_evidence_owner_validation_and_private_storage(db_session):
             "text",
             "A" * 65537,
         )
+
+
+def test_phase5_binary_evidence_storage_and_delete(db_session, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "evidence_dir", tmp_path)
+    user = User(
+        username="phase5_file_owner",
+        email="phase5_file_owner@example.com",
+        password_hash="test-only-placeholder",
+    )
+    db_session.add(user)
+    db_session.commit()
+    lab, release = create_phase5_release(db_session)
+    session = LabSession(
+        user_id=user.id,
+        lab_id=lab.id,
+        release_id=release.id,
+        status="active",
+    )
+    db_session.add(session)
+    db_session.commit()
+
+    payload = b"\x89PNG\r\n\x1a\nbinary-evidence"
+    evidence = submit_lab_evidence(
+        db_session,
+        user.id,
+        session.id,
+        "file",
+        base64.b64encode(payload).decode("ascii"),
+        "image/png",
+    )
+    storage_path = tmp_path / Path(*evidence.private_storage_key.split("/"))
+    assert storage_path.read_bytes() == payload
+    assert evidence.sha256_digest == hashlib.sha256(payload).hexdigest()
+    assert evidence.byte_size == len(payload)
+
+    delete_lab_evidence(
+        db_session,
+        user.id,
+        session.id,
+        evidence.id,
+    )
+    assert not storage_path.exists()
+    assert db_session.get(LabEvidence, evidence.id) is None
 
 
 def test_phase5_session_flag_validation_and_hidden_data(db_session):

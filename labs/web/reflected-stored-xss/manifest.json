@@ -9,15 +9,15 @@
     "estimated_duration_minutes": 60,
     "vulnerability_category": "Cross-Site Scripting"
   },
-  "release_version": "1.0.0",
+  "release_version": "1.0.2",
   "experience_mode": "individual",
   "public_access": "authenticated",
   "targets": [{
     "service_key": "web",
-    "image_reference": "redops.local/redops-labs/xss:1@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "image_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "image_reference": "redops.local/redops-labs/xss:1@sha256:a1c87441efb559797c8ee3e613c08817b83b09f789663d8826dd5fd0f607dacb",
+    "image_digest": "sha256:a1c87441efb559797c8ee3e613c08817b83b09f789663d8826dd5fd0f607dacb",
     "internal_ports": [8080],
-    "health_check": {"protocol": "http", "path": "/health", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
+    "health_check": {"protocol": "tcp", "path": "/", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
     "startup_order": 0
   }],
   "scope_entries": [{"service_key": "web", "host_alias": "lab.test", "ports": [8080], "allowed_paths": ["/", "/health", "/search", "/comments"]}],

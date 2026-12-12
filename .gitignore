@@ -25,6 +25,7 @@ database/*.sqlite3
 
 # Logs
 *.log
+private/evidence/*
 
 # IDE settings
 .vscode/

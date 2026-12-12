@@ -57,8 +57,8 @@ def test_0006_repairs_disposable_copy_and_preserves_rows():
         }
         connection.close()
 
-        assert revision_before == [("20261211_0005",)]
-        assert "release_id" not in session_columns_before
+        assert revision_before == [("20261212_0006",)]
+        assert "release_id" in session_columns_before
 
         _upgrade_disposable(disposable)
 
@@ -135,8 +135,8 @@ def test_0006_repairs_disposable_copy_and_preserves_rows():
         assert after["users"] == before["users"]
         assert after["labs"] == before["labs"]
         assert after["lab_submissions"] == before["lab_submissions"]
-        assert len(before["lab_sessions"]) == 4
-        assert len(after["lab_sessions"]) == 4
+        assert len(before["lab_sessions"]) == 12
+        assert len(after["lab_sessions"]) == 12
         for before_row, after_row in zip(
             before["lab_sessions"],
             after["lab_sessions"],

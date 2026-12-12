@@ -1,6 +1,8 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi import Request
+from fastapi.responses import FileResponse, Response
+from pathlib import Path
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
@@ -11,6 +13,8 @@ from backend.api.schemas import (
     LabCreate,
     LabResponse,
     LabStatusUpdate,
+    ManifestImportRequest,
+    LabReleaseResponse,
     LabSessionResponse,
     LabSubmissionCreate,
     LabSubmissionResponse,
@@ -45,7 +49,15 @@ from backend.lab_engine.services.lifecycle_service import (
     LifecycleService,
     ReconciliationService,
 )
-from backend.models.lab import LabSession, LabOperation, LabFinding, LabEvidence
+from backend.models.lab import (
+    Lab,
+    LabEnvironment,
+    LabSession,
+    LabOperation,
+    LabFinding,
+    LabEvidence,
+    LabRelease,
+)
 
 
 # ==========================================
@@ -90,6 +102,126 @@ def handle_lab_error(error: Exception):
         status_code=error_status,
         detail=str(error)
     )
+
+
+# ==========================================
+# LAB RELEASE ADMINISTRATION
+# ==========================================
+
+@router.post(
+    "/releases/import",
+    response_model=LabReleaseResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf), Depends(require_admin)],
+)
+def import_lab_manifest(
+    request: ManifestImportRequest,
+    db: Session = Depends(get_db),
+):
+    try:
+        return lab_service.import_manifest(db, request.manifest)
+    except LabNotFoundError as error:
+        raise handle_lab_error(error)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A conflicting lab release already exists.",
+        )
+
+
+@router.post(
+    "/releases/import/catalogue",
+    response_model=list[LabReleaseResponse],
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_csrf), Depends(require_admin)],
+)
+def import_phase5_catalogue(db: Session = Depends(get_db)):
+    try:
+        return lab_service.import_phase5_catalog(db)
+    except (ValueError, LabNotFoundError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(error),
+        )
+
+
+@router.get(
+    "/releases",
+    response_model=list[LabReleaseResponse],
+)
+def list_lab_releases(
+    lifecycle_status: str = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role == "admin":
+        releases = lab_service.list_releases(
+            db,
+            lifecycle_status=lifecycle_status,
+        )
+    else:
+        releases = lab_service.list_releases(
+            db,
+            lifecycle_status="published",
+        )
+    return releases
+
+
+@router.get(
+    "/releases/{release_id}",
+)
+def get_lab_release(
+    release_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        release = lab_service.get_release(db, release_id)
+    except LabNotFoundError as error:
+        raise handle_lab_error(error)
+
+    if current_user.role != "admin" and release.lifecycle_status != "published":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lab release not found.")
+    if current_user.role == "admin":
+        return LabReleaseResponse.model_validate(release)
+    return lab_service.learner_visible_release(release)
+
+
+@router.post(
+    "/releases/{release_id}/publish",
+    response_model=LabReleaseResponse,
+    dependencies=[Depends(require_csrf), Depends(require_admin)],
+)
+def publish_lab_release(
+    release_id: int,
+    db: Session = Depends(get_db),
+):
+    try:
+        return lab_service.publish_release(db, release_id)
+    except LabNotFoundError as error:
+        raise handle_lab_error(error)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+
+
+@router.post(
+    "/releases/{release_id}/archive",
+    response_model=LabReleaseResponse,
+    dependencies=[Depends(require_csrf), Depends(require_admin)],
+)
+def archive_lab_release(
+    release_id: int,
+    db: Session = Depends(get_db),
+):
+    try:
+        return lab_service.archive_release(db, release_id)
+    except LabNotFoundError as error:
+        raise handle_lab_error(error)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error))
 
 
 # ==========================================
@@ -156,6 +288,25 @@ def get_all_labs(
         db=db,
         status=status_filter
     )
+
+
+@router.get("/sessions")
+def list_sessions(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sessions = lab_service.list_lab_sessions(db, current_user.id)
+    return [
+        {
+            "id": session.id,
+            "lab_id": session.lab_id,
+            "release_id": session.release_id,
+            "status": session.status,
+            "started_at": session.started_at,
+            "completed_at": session.completed_at,
+        }
+        for session in sessions
+    ]
 
 
 # ==========================================
@@ -351,13 +502,13 @@ def lifecycle_error(error: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail="Lifecycle operation failed.")
 
 
-def lifecycle_response(result) -> LifecycleResponse:
+def lifecycle_response(result, fake_target: bool) -> LifecycleResponse:
     return LifecycleResponse(
         session_id=result.session_id,
         environment_status=result.environment_status,
         operation_status=result.operation_status,
         lease_expires_at=result.lease_expires_at,
-        fake_target=True,
+        fake_target=fake_target,
     )
 
 
@@ -384,7 +535,10 @@ def start_released_lab(
             idempotency_key=operation.idempotency_key,
             administrator=current_user.role == "admin",
         )
-        return lifecycle_response(result)
+        return lifecycle_response(
+            result,
+            fake_target=request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
+        )
     except Exception as error:
         raise lifecycle_error(error)
 
@@ -409,7 +563,7 @@ def get_lab_lifecycle(
                 "environment_status": "not_created",
                 "operation_status": "pending",
                 "lease_expires_at": None,
-                "fake_target": True,
+                "fake_target": request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
             }
         latest = (
             db.query(LabOperation)
@@ -422,7 +576,7 @@ def get_lab_lifecycle(
             "environment_status": environment.lifecycle_status,
             "operation_status": latest.lifecycle_status if latest else "pending",
             "lease_expires_at": environment.lease_expires_at,
-            "fake_target": True,
+            "fake_target": request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
         }
     except Exception as error:
         raise lifecycle_error(error)
@@ -503,7 +657,8 @@ def lifecycle_stop(
                 session_id,
                 idempotency_key=operation.idempotency_key,
                 administrator=current_user.role == "admin",
-            )
+            ),
+            fake_target=request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
         )
     except Exception as error:
         raise lifecycle_error(error)
@@ -529,7 +684,8 @@ def lifecycle_reset(
                 session_id,
                 idempotency_key=operation.idempotency_key,
                 administrator=current_user.role == "admin",
-            )
+            ),
+            fake_target=request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
         )
     except Exception as error:
         raise lifecycle_error(error)
@@ -555,7 +711,8 @@ def lifecycle_destroy(
                 session_id,
                 idempotency_key=operation.idempotency_key,
                 administrator=current_user.role == "admin",
-            )
+            ),
+            fake_target=request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
         )
     except Exception as error:
         raise lifecycle_error(error)
@@ -579,7 +736,8 @@ def lifecycle_expire(
                 current_user.id,
                 session_id,
                 administrator=current_user.role == "admin",
-            )
+            ),
+            fake_target=request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
         )
     except Exception as error:
         raise lifecycle_error(error)
@@ -605,7 +763,8 @@ def lifecycle_extend(
                 session_id,
                 extension.minutes,
                 administrator=current_user.role == "admin",
-            )
+            ),
+            fake_target=request.app.state.runtime_provider.__class__.__name__ == "FakeRuntimeProvider",
         )
     except Exception as error:
         raise lifecycle_error(error)
@@ -724,6 +883,85 @@ def list_evidence(
     )
 
 
+@router.get("/sessions/{session_id}/assessment")
+def get_assessment(
+    session_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        return lab_service.get_session_assessment(
+            db,
+            current_user.id,
+            session_id,
+            administrator=current_user.role == "admin",
+        )
+    except LabSessionNotFoundError:
+        raise HTTPException(status_code=404, detail="Lab session not found.")
+
+
+@router.get("/sessions/{session_id}/evidence/{evidence_id}")
+def get_evidence(
+    session_id: int,
+    evidence_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    session = db.get(LabSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Lab session not found.")
+    if current_user.role != "admin" and session.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Lab session not found.")
+    evidence = db.get(LabEvidence, evidence_id)
+    if evidence is None or evidence.session_id != session_id:
+        raise HTTPException(status_code=404, detail="Lab evidence not found.")
+    if evidence.evidence_type == "file":
+        storage_path = lab_service.settings.evidence_dir / Path(
+            *evidence.private_storage_key.split("/")
+        )
+        if not storage_path.is_file():
+            raise HTTPException(status_code=404, detail="Lab evidence file not found.")
+        return FileResponse(
+            storage_path,
+            media_type=evidence.content_type,
+            filename=f"evidence-{evidence.id}.{storage_path.suffix.lstrip('.')}",
+        )
+    return {
+        "id": evidence.id,
+        "session_id": evidence.session_id,
+        "finding_id": evidence.finding_id,
+        "evidence_type": evidence.evidence_type,
+        "sha256_digest": evidence.sha256_digest,
+        "byte_size": evidence.byte_size,
+        "content_type": evidence.content_type,
+        "uploaded_at": evidence.uploaded_at,
+        "content": evidence.content_text,
+    }
+
+
+@router.delete(
+    "/sessions/{session_id}/evidence/{evidence_id}",
+    dependencies=[Depends(require_csrf)],
+)
+def delete_evidence(
+    session_id: int,
+    evidence_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        lab_service.delete_lab_evidence(
+            db,
+            current_user.id,
+            session_id,
+            evidence_id,
+            administrator=current_user.role == "admin",
+        )
+        return {"deleted": True, "evidence_id": evidence_id}
+    except LabSessionNotFoundError:
+        raise HTTPException(status_code=404, detail="Lab evidence not found.")
+
+
 @router.post(
     "/sessions/{session_id}/objectives/{objective_id}/challenge",
     dependencies=[Depends(require_csrf)],
@@ -760,6 +998,67 @@ def submit_challenge(
         "status": result.get("status", progress.lifecycle_status),
         "reason_code": result.get("reason_code"),
         "score": progress.score,
+    }
+
+
+@router.get(
+    "/admin/metrics",
+    dependencies=[Depends(require_admin)],
+)
+def admin_metrics(db: Session = Depends(get_db)):
+    from backend.models.user import User
+    return {
+        "students": db.query(User).filter(User.role == "student").count(),
+        "administrators": db.query(User).filter(User.role == "admin").count(),
+        "labs": db.query(Lab).count(),
+        "published_labs": db.query(Lab).filter(Lab.status == "published").count(),
+        "published_releases": db.query(LabRelease).filter(
+            LabRelease.lifecycle_status == "published"
+        ).count(),
+        "active_sessions": db.query(LabSession).filter(
+            LabSession.status == "active"
+        ).count(),
+        "completed_sessions": db.query(LabSession).filter(
+            LabSession.status == "completed"
+        ).count(),
+        "failed_environments": db.query(LabEnvironment).filter(
+            LabEnvironment.lifecycle_status == "failed"
+        ).count(),
+        "findings": db.query(LabFinding).count(),
+        "evidence": db.query(LabEvidence).count(),
+    }
+
+
+@router.get(
+    "/admin/sessions",
+    dependencies=[Depends(require_admin)],
+)
+def admin_sessions(db: Session = Depends(get_db)):
+    sessions = db.query(LabSession).order_by(
+        LabSession.started_at.desc(),
+        LabSession.id.desc(),
+    ).all()
+    return [
+        {
+            "id": session.id,
+            "user_id": session.user_id,
+            "lab_id": session.lab_id,
+            "release_id": session.release_id,
+            "status": session.status,
+            "started_at": session.started_at,
+            "completed_at": session.completed_at,
+        }
+        for session in sessions
+    ]
+
+
+@router.post(
+    "/admin/evidence/cleanup",
+    dependencies=[Depends(require_csrf), Depends(require_admin)],
+)
+def cleanup_expired_evidence(db: Session = Depends(get_db)):
+    return {
+        "removed": lab_service.cleanup_expired_evidence(db),
     }
 
 

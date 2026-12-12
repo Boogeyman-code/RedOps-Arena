@@ -9,15 +9,15 @@
     "estimated_duration_minutes": 75,
     "vulnerability_category": "Broken Access Control"
   },
-  "release_version": "1.0.0",
+  "release_version": "1.0.2",
   "experience_mode": "individual",
   "public_access": "authenticated",
   "targets": [{
     "service_key": "web",
-    "image_reference": "redops.local/redops-labs/idor:1@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-    "image_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "image_reference": "redops.local/redops-labs/idor:1@sha256:56e2566f91d63ee793e049bd76d6ab06c4fd61881cf7fc63af027bbe8863dc2b",
+    "image_digest": "sha256:56e2566f91d63ee793e049bd76d6ab06c4fd61881cf7fc63af027bbe8863dc2b",
     "internal_ports": [8080],
-    "health_check": {"protocol": "http", "path": "/health", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
+    "health_check": {"protocol": "tcp", "path": "/", "port": 8080, "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3},
     "startup_order": 0
   }],
   "scope_entries": [{"service_key": "web", "host_alias": "lab.test", "ports": [8080], "allowed_paths": ["/", "/health", "/api/users", "/api/orders"]}],

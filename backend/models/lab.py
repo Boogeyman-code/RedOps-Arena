@@ -180,6 +180,26 @@ class LabRelease(Base):
             raise ValueError("Published lab releases are immutable.")
         super().__setattr__(name, value)
 
+    @property
+    def lab_slug(self) -> str:
+        return self.lab.slug
+
+    @property
+    def lab_title(self) -> str:
+        return self.lab.title
+
+    @property
+    def lab_description(self) -> str:
+        return self.lab.description
+
+    @property
+    def lab_category(self) -> str:
+        return self.lab.category
+
+    @property
+    def lab_difficulty(self) -> str:
+        return self.lab.difficulty
+
 
 class LabTargetSpec(Base):
     __tablename__ = "lab_target_specs"

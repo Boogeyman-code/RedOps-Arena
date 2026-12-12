@@ -899,6 +899,43 @@ kbd {
     line-height: 1.65;
 }
 
+.workspace-row {
+    display: grid;
+    width: 100%;
+    gap: 2px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.workspace-row span {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.workspace-form {
+    display: grid;
+    width: 100%;
+    gap: 7px;
+    margin-top: 10px;
+}
+
+.workspace-form input,
+.workspace-form select,
+.workspace-form textarea {
+    width: 100%;
+    min-height: 36px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-raised);
+    color: var(--text);
+    padding: 8px 10px;
+}
+
+.workspace-form textarea {
+    min-height: 110px;
+    resize: vertical;
+}
+
 .category-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

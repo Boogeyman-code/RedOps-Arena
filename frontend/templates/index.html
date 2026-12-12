@@ -51,6 +51,10 @@
                     <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.1.9-1.2 2.1-1.4-.5a7.8 7.8 0 0 1-1.4.8l-.3 1.5h-2.5l-.3-1.5a7.8 7.8 0 0 1-1.4-.8l-1.4.5-1.2-2.1 1.1-.9a7 7 0 0 1 0-1.6l-1.1-.9 1.2-2.1 1.4.5a7.8 7.8 0 0 1 1.4-.8l.3-1.5h2.5l.3 1.5a7.8 7.8 0 0 1 1.4.8l1.4-.5 1.2 2.1-1.1.9a7 7 0 0 1 0 1.6Z"/></svg>
                     <span>Settings</span>
                 </button>
+                <button class="nav-link" id="admin-nav" type="button" hidden>
+                    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.4 8-8 9-4.6-1-8-4-8-9V7l8-4Z"/><path d="M9 12l2 2 4-4"/></svg>
+                    <span>Administration</span>
+                </button>
             </nav>
 
             <div class="sidebar-footer">
@@ -121,7 +125,7 @@
                                 <span class="domain-status domain-status-active">Active development</span>
                             </div>
                             <h3>Web VAPT</h3>
-                            <p>The lab catalogue and session-recording API are available. Interactive vulnerable targets and guided lab instructions are not implemented yet.</p>
+                            <p>The release catalogue, lifecycle runtime, findings, evidence and challenge APIs are available. Live Docker target verification remains infrastructure-dependent.</p>
                             <a class="button button-primary" href="#labs">View lab catalogue</a>
                         </article>
                         <article class="domain-card">
@@ -151,18 +155,18 @@
                     </article>
                     <article class="stat-card">
                         <div class="stat-label"><span class="stat-icon icon-green" aria-hidden="true">✓</span>Completed Labs</div>
-                        <p class="stat-value stat-unavailable">Not available</p>
-                        <p class="stat-caption">Completion history is not exposed by the API</p>
+                        <p class="stat-value" id="completed-labs-count">—</p>
+                        <p class="stat-caption">Completed learner sessions</p>
                     </article>
                     <article class="stat-card">
                         <div class="stat-label"><span class="stat-icon icon-blue" aria-hidden="true">↗</span>Active Sessions</div>
-                        <p class="stat-value stat-unavailable">Not available</p>
-                        <p class="stat-caption">Session listing is not exposed by the API</p>
+                        <p class="stat-value" id="active-sessions-count">—</p>
+                        <p class="stat-caption">Your current lab sessions</p>
                     </article>
                     <article class="stat-card">
                         <div class="stat-label"><span class="stat-icon icon-amber" aria-hidden="true">%</span>Learning Progress</div>
-                        <p class="stat-value stat-unavailable">Not available</p>
-                        <p class="stat-caption">Progress tracking is not exposed by the API</p>
+                        <p class="stat-value" id="learning-progress-count">—</p>
+                        <p class="stat-caption">Earned objective score</p>
                     </article>
                 </section>
 
@@ -171,7 +175,7 @@
                         <div>
                             <p class="eyebrow">PUBLISHED LAB CATALOGUE</p>
                             <h2 id="labs-title">Web VAPT Labs</h2>
-                            <p class="section-subtitle">Published entries can create a tracking session. Interactive targets and guided instructions are not available yet.</p>
+                            <p class="section-subtitle">Published releases can launch lifecycle environments. Target availability depends on the configured runtime provider.</p>
                         </div>
                         <span class="section-count" id="lab-count-label">Loading labs</span>
                     </div>
@@ -190,13 +194,43 @@
                             <h2 id="progress-title">Learning progress</h2>
                         </div>
                     </div>
-                    <div class="progress-card">
+                    <div class="progress-card" id="progress-card">
                         <span class="progress-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24"><path d="M4 19.5h16M6.5 16V10m5 6V5m5 11v-4"/></svg>
                         </span>
                         <div>
                             <h3>Progress insights are not available yet</h3>
                             <p>The current API does not provide completion history or progress totals. Your progress will appear here when that data is available.</p>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="content-section" id="admin" aria-labelledby="admin-title" hidden>
+                    <div class="section-header">
+                        <div>
+                            <p class="eyebrow">PLATFORM OPERATIONS</p>
+                            <h2 id="admin-title">Administration</h2>
+                        </div>
+                    </div>
+                    <div class="stats-grid" id="admin-metrics" aria-live="polite"></div>
+                    <div class="progress-card" id="admin-users">
+                        <div>
+                            <h3>Users</h3>
+                            <p>Loading account and session administration data…</p>
+                        </div>
+                    </div>
+                    <div class="progress-card" id="admin-sessions">
+                        <div>
+                            <h3>Runtime sessions</h3>
+                            <p>Loading runtime session operations…</p>
+                        </div>
+                    </div>
+                    <div class="progress-card" id="admin-actions">
+                        <div>
+                            <h3>Release operations</h3>
+                            <button class="button button-primary" id="import-catalogue-button" type="button">Import manifest catalogue</button>
+                            <button class="button button-primary" id="reconcile-button" type="button">Reconcile lifecycle</button>
+                            <button class="button button-primary" id="cleanup-evidence-button" type="button">Clean expired evidence</button>
                         </div>
                     </div>
                 </section>

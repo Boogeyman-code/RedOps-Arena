@@ -1,13 +1,17 @@
 
 from datetime import datetime, timezone
+import base64
+import binascii
 import json
 import hashlib
 import re
 import uuid
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 
 from backend.models.user import User
+from backend.config import settings
 from backend.models.lab import (
     Lab,
     LabSession,
@@ -342,6 +346,143 @@ def create_draft_release(
         raise
 
 
+def import_manifest(
+    db: Session,
+    manifest_data: dict,
+) -> LabRelease:
+    """Create or reconcile a lab and its draft release from one validated manifest."""
+    manifest = validate_lab_manifest(manifest_data)
+    validate_target_and_scope(manifest)
+
+    lab = db.query(Lab).filter(Lab.slug == manifest.lab.slug).first()
+
+    try:
+        if lab is None:
+            lab = Lab(
+                slug=manifest.lab.slug,
+                title=manifest.lab.title,
+                description=manifest.lab.description,
+                category=manifest.lab.category,
+                difficulty=manifest.lab.difficulty,
+                status="draft",
+            )
+            db.add(lab)
+            db.flush()
+        else:
+            if lab.status == "draft":
+                lab.title = manifest.lab.title
+                lab.description = manifest.lab.description
+                lab.category = manifest.lab.category
+                lab.difficulty = manifest.lab.difficulty
+
+        digest = canonical_manifest_digest(manifest)
+        existing_digest = (
+            db.query(LabRelease)
+            .filter(LabRelease.manifest_digest == digest)
+            .first()
+        )
+        if existing_digest is not None:
+            if existing_digest.lab_id != lab.id:
+                raise ValueError("This manifest digest is already imported for a different lab.")
+            db.commit()
+            db.refresh(existing_digest)
+            return existing_digest
+
+        existing_version = (
+            db.query(LabRelease)
+            .filter(
+                LabRelease.lab_id == lab.id,
+                LabRelease.release_version == manifest.release_version,
+            )
+            .first()
+        )
+        if existing_version is not None:
+            raise ValueError(
+                "A release with this lab and version already exists."
+            )
+
+        release = LabRelease(
+            lab_id=lab.id,
+            release_version=manifest.release_version,
+            manifest_digest=digest,
+            manifest_snapshot=canonical_manifest_json(manifest),
+            experience_mode=manifest.experience_mode,
+            public_access=manifest.public_access,
+            lifecycle_status="draft",
+        )
+        db.add(release)
+        db.flush()
+
+        for target in manifest.targets:
+            db.add(
+                LabTargetSpec(
+                    release_id=release.id,
+                    service_key=target.service_key,
+                    image_reference=target.image_reference,
+                    image_digest=target.image_digest,
+                    internal_port=target.internal_ports[0],
+                    health_check=target.health_check.model_dump(),
+                    startup_order=target.startup_order,
+                )
+            )
+
+        for scope in manifest.scope_entries:
+            db.add(
+                LabScopeEntry(
+                    release_id=release.id,
+                    service_key=scope.service_key,
+                    host_alias=scope.host_alias,
+                    ports=scope.ports,
+                    allowed_paths=scope.allowed_paths,
+                )
+            )
+
+        objectives_by_key = {}
+        for objective in manifest.objectives:
+            objective_row = LabObjective(
+                release_id=release.id,
+                objective_key=objective.objective_id,
+                title=objective.title,
+                description=objective.description,
+                visibility=objective.visibility,
+                validator_id=objective.validator_id,
+                validator_version=objective.validator_version,
+                validator_config=objective.validator_config,
+                points=objective.points,
+            )
+            db.add(objective_row)
+            db.flush()
+            objectives_by_key[objective.objective_id] = objective_row
+
+        for hint in manifest.hints:
+            db.add(
+                LabHint(
+                    release_id=release.id,
+                    objective_id=objectives_by_key[hint.objective_id].id,
+                    hint_key=hint.hint_id,
+                    tier=hint.tier,
+                    text=hint.text,
+                    cost_points=hint.cost_points,
+                )
+            )
+
+        db.commit()
+        db.refresh(release)
+        return release
+    except Exception:
+        db.rollback()
+        raise
+
+
+def import_phase5_catalog(db: Session) -> list[LabRelease]:
+    from labs.web.catalog import load_phase5_catalog
+
+    releases: list[LabRelease] = []
+    for manifest in load_phase5_catalog():
+        releases.append(import_manifest(db, manifest.model_dump(mode="json")))
+    return releases
+
+
 def publish_release(db: Session, release_id: int) -> LabRelease:
     release = db.get(LabRelease, release_id)
     if release is None:
@@ -505,16 +646,44 @@ def submit_lab_evidence(
         if finding is None or finding.session_id != session_id:
             raise LabSessionNotFoundError("Lab finding not found.")
 
-    if len(content.encode("utf-8")) > 65536:
-        raise ValueError("Evidence content exceeds the 64 KiB limit.")
-    if any(ord(character) < 32 and character not in "\t\r\n" for character in content):
-        raise ValueError("Evidence contains disallowed control characters.")
-    normalized = content.replace("\r\n", "\n")
-    encoded = normalized.encode("utf-8")
+    if evidence_type == "file":
+        if content_type not in {
+            "application/octet-stream",
+            "image/png",
+            "image/jpeg",
+            "application/pdf",
+        }:
+            raise ValueError("Unsupported evidence file content type.")
+        try:
+            encoded = base64.b64decode(content, validate=True)
+        except binascii.Error as error:
+            raise ValueError("Evidence file content must be valid base64.") from error
+        if len(encoded) > 65536:
+            raise ValueError("Evidence content exceeds the 64 KiB limit.")
+        normalized = None
+        extension = {
+            "application/octet-stream": "bin",
+            "image/png": "png",
+            "image/jpeg": "jpg",
+            "application/pdf": "pdf",
+        }[content_type]
+    else:
+        if len(content.encode("utf-8")) > 65536:
+            raise ValueError("Evidence content exceeds the 64 KiB limit.")
+        if any(ord(character) < 32 and character not in "\t\r\n" for character in content):
+            raise ValueError("Evidence contains disallowed control characters.")
+        normalized = content.replace("\r\n", "\n")
+        encoded = normalized.encode("utf-8")
+        extension = "txt"
+
     storage_key = (
         f"private/sessions/{session_id}/"
-        f"{finding_id or 'unlinked'}/{uuid.uuid4().hex}.txt"
+        f"{finding_id or 'unlinked'}/{uuid.uuid4().hex}.{extension}"
     )
+    storage_path = settings.evidence_dir / Path(*storage_key.split("/"))
+    storage_path.parent.mkdir(parents=True, exist_ok=True)
+    storage_path.write_bytes(encoded)
+
     evidence = LabEvidence(
         session_id=session_id,
         finding_id=finding_id,
@@ -531,6 +700,52 @@ def submit_lab_evidence(
     db.commit()
     db.refresh(evidence)
     return evidence
+
+
+def delete_lab_evidence(
+    db: Session,
+    user_id: int,
+    session_id: int,
+    evidence_id: int,
+    administrator: bool = False,
+) -> None:
+    query = db.query(LabSession).filter(LabSession.id == session_id)
+    if not administrator:
+        query = query.filter(LabSession.user_id == user_id)
+    session = query.first()
+    if session is None:
+        raise LabSessionNotFoundError("Lab session not found.")
+
+    evidence = db.get(LabEvidence, evidence_id)
+    if evidence is None or evidence.session_id != session_id:
+        raise LabSessionNotFoundError("Lab evidence not found.")
+
+    storage_path = settings.evidence_dir / Path(*evidence.private_storage_key.split("/"))
+    if storage_path.is_file():
+        storage_path.unlink()
+    db.delete(evidence)
+    db.commit()
+
+
+def cleanup_expired_evidence(db: Session, now: datetime | None = None) -> int:
+    cutoff = now or datetime.now(timezone.utc)
+    rows = (
+        db.query(LabEvidence)
+        .filter(
+            LabEvidence.retention_expires_at.is_not(None),
+            LabEvidence.retention_expires_at <= cutoff,
+        )
+        .all()
+    )
+    removed = 0
+    for evidence in rows:
+        storage_path = settings.evidence_dir / Path(*evidence.private_storage_key.split("/"))
+        if storage_path.is_file():
+            storage_path.unlink()
+        db.delete(evidence)
+        removed += 1
+    db.commit()
+    return removed
 
 
 def submit_lab_challenge(
@@ -614,3 +829,96 @@ def submit_lab_challenge(
     db.commit()
     db.refresh(progress)
     return progress
+
+
+def list_lab_sessions(db: Session, user_id: int) -> list[LabSession]:
+    return (
+        db.query(LabSession)
+        .filter(LabSession.user_id == user_id)
+        .order_by(LabSession.started_at.desc(), LabSession.id.desc())
+        .all()
+    )
+
+
+def get_session_assessment(
+    db: Session,
+    user_id: int,
+    session_id: int,
+    administrator: bool = False,
+) -> dict:
+    query = db.query(LabSession).filter(LabSession.id == session_id)
+    if not administrator:
+        query = query.filter(LabSession.user_id == user_id)
+    session = query.first()
+    if session is None:
+        raise LabSessionNotFoundError("Lab session not found.")
+
+    progress_rows = (
+        db.query(LabObjectiveProgress)
+        .filter(LabObjectiveProgress.session_id == session_id)
+        .all()
+    )
+    findings = (
+        db.query(LabFinding)
+        .filter(LabFinding.session_id == session_id)
+        .all()
+    )
+    evidence = (
+        db.query(LabEvidence)
+        .filter(LabEvidence.session_id == session_id)
+        .all()
+    )
+
+    objectives: list[dict] = []
+    if session.release is not None:
+        objective_rows = (
+            db.query(LabObjective)
+            .filter(LabObjective.release_id == session.release_id)
+            .order_by(LabObjective.id.asc())
+            .all()
+        )
+        progress_by_objective = {
+            row.objective_id: row for row in progress_rows
+        }
+        for objective in objective_rows:
+            progress = progress_by_objective.get(objective.id)
+            if objective.visibility != "visible":
+                continue
+            objectives.append(
+                {
+                    "objective_id": objective.objective_key,
+                    "title": objective.title,
+                    "points": objective.points,
+                    "status": progress.lifecycle_status if progress else "pending",
+                    "score": progress.score if progress else 0,
+                }
+            )
+
+    total_possible = sum(int(item["points"]) for item in objectives)
+    objective_scores = sum(int(item["score"]) for item in objectives)
+    completed_objectives = sum(
+        1 for item in objectives if item["status"] == "pass"
+    )
+    completed = (
+        session.status == "completed"
+        or (
+            bool(objectives)
+            and completed_objectives >= len(objectives)
+        )
+    )
+    return {
+        "session_id": session.id,
+        "lab_id": session.lab_id,
+        "release_id": session.release_id,
+        "session_status": session.status,
+        "completed": completed,
+        "started_at": session.started_at,
+        "completed_at": session.completed_at,
+        "objectives": objectives,
+        "completed_objectives": completed_objectives,
+        "total_objectives": len(objectives),
+        "earned_score": objective_scores,
+        "total_score": total_possible,
+        "finding_count": len(findings),
+        "evidence_count": len(evidence),
+    }

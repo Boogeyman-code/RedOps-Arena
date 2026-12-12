@@ -28,6 +28,18 @@ def test_homepage_and_static_assets(client):
     assert "/api/auth/me" in script.text
 
 
+def test_security_headers_and_readiness(client):
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
+    ready = client.get("/ready")
+    assert ready.status_code == 200
+    assert ready.json()["status"] == "ready"
+
+
 def register(client, username="new_student", email="new_student@example.com"):
     csrf_token = get_csrf_token(client)
     return client.post(

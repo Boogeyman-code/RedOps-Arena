@@ -5,7 +5,13 @@ from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.api.schemas import AuthResponse, UserLogin, UserRegister, UserResponse
+from backend.api.schemas import (
+    AuthResponse,
+    UserLogin,
+    UserRegister,
+    UserResponse,
+    UserRoleUpdate,
+)
 from backend.config import settings
 from backend.database import get_db
 from backend.models.auth_session import AuthSession
@@ -21,6 +27,7 @@ from backend.security import (
     is_valid_csrf_token,
     password_needs_rehash,
     require_csrf,
+    require_admin,
     verify_password,
 )
 
@@ -155,6 +162,61 @@ def read_current_user(
     current_user: User = Depends(get_current_user),
 ) -> User:
     return current_user
+
+
+@router.get("/users", response_model=list[UserResponse])
+def list_users(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    return db.query(User).order_by(User.id.asc()).all()
+
+
+@router.patch("/users/{user_id}/role", response_model=UserResponse, dependencies=[Depends(require_csrf), Depends(require_admin)])
+def update_user_role(
+    user_id: int,
+    role_data: UserRoleUpdate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    user.role = role_data.role
+    try:
+        db.commit()
+        db.refresh(user)
+        return user
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Unable to update user role.")
+
+
+@router.post(
+    "/users/{user_id}/sessions/revoke",
+    dependencies=[Depends(require_csrf), Depends(require_admin)],
+)
+def revoke_user_sessions(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    revoked_count = (
+        db.query(AuthSession)
+        .filter(
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+        )
+        .update(
+            {AuthSession.revoked_at: datetime.now(timezone.utc)},
+            synchronize_session=False,
+        )
+    )
+    db.commit()
+    return {"user_id": user_id, "revoked_sessions": revoked_count}
 
 
 @router.post(

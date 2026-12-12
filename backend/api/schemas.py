@@ -75,6 +75,32 @@ class LabStatusUpdate(BaseModel):
     status: Literal["published", "draft"]
 
 
+class ManifestImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    manifest: dict
+
+
+class LabReleaseResponse(BaseModel):
+    id: int
+    lab_id: int
+    lab_slug: str
+    lab_title: str
+    lab_description: str
+    lab_category: str
+    lab_difficulty: str
+    release_version: str
+    manifest_digest: str
+    lifecycle_status: str
+    experience_mode: str
+    public_access: str
+    published_at: Optional[datetime] = None
+    archived_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class LeaseExtensionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     minutes: int = Field(ge=1, le=240)
@@ -129,9 +155,16 @@ class LabFindingResponse(BaseModel):
 class LabEvidenceCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     finding_id: Optional[int] = None
-    evidence_type: Literal["text", "http_request", "http_response"]
+    evidence_type: Literal["text", "http_request", "http_response", "file"]
     content: str = Field(min_length=1, max_length=65536)
-    content_type: Literal["text/plain", "application/json"] = "text/plain"
+    content_type: Literal[
+        "text/plain",
+        "application/json",
+        "application/octet-stream",
+        "image/png",
+        "image/jpeg",
+        "application/pdf",
+    ] = "text/plain"
 
 
 class LabEvidenceResponse(BaseModel):
@@ -187,6 +220,11 @@ class UserResponse(BaseModel):
     created_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserRoleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["student", "admin"]
 
 
 class AuthResponse(BaseModel):

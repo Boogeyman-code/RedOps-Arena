@@ -1,9 +1,8 @@
 # RedOps Arena — Full Platform Audit Report (Updated)
 
-**Date:** 2026-06-14
-**Scope:** Full read-only audit of the entire platform — backend API, frontend dashboard, lab catalogue, database schema, security layer, manifest pipeline, and test suite.
-**Constraint:** No files modified, no migrations run, no database records changed.
-**Changes since previous audit:** BUG-001 (`startLab()` button permanently disabled) has been fixed and verified. `tests/test_start_lab_button.py` has been added.
+**Date:** 2026-06-15
+**Scope:** Full audit of the entire platform — backend API, frontend dashboard, lab catalogue, database schema, security layer, manifest pipeline, and test suite.
+**Changes since previous audit:** BUG-001 closed (button fix). BUG-003 closed (version string unified via `APP_VERSION` constant). BUG-004 closed (was already fixed in current code — audit report was stale). BUG-002 and BUG-005 remain open and are linked: fixing BUG-002 (running the migration) resolves BUG-005 automatically.
 
 ---
 
@@ -377,10 +376,10 @@ index.html #lab-grid              ← renders lab cards
 | ID | Severity | Status | Description |
 |---|---|---|---|
 | BUG-001 | High | ✅ **Closed** | `startLab()` button permanently disabled after successful session creation. Fixed by adding `button.disabled = false` on the success path. |
-| BUG-002 | Critical | ❌ **Open** | `lab_sessions` table missing `release_id` column. Every `POST /api/labs/{id}/start` returns 500. Fix: `ALTER TABLE lab_sessions ADD COLUMN release_id INTEGER REFERENCES lab_releases(id)`. |
-| BUG-003 | Low | ❌ **Open** | Version mismatch: `FastAPI(version="0.1.0")` vs `/health` returning `"version": "1.0.0"`. |
-| BUG-004 | Medium | ❌ **Open** | `lifecycle_response()` hardcodes `fake_target=True` regardless of runtime provider. Incorrect when Docker is active. |
-| BUG-005 | Low | ❌ **Open** | `test_0006_repairs_disposable_copy_and_preserves_rows` expects Alembic revision `20261211_0005` but database is at `20261212_0006`. Test fixture is stale. |
+| BUG-002 | Critical | ❌ **Open** | `lab_sessions` table missing `release_id` column. Every `POST /api/labs/{id}/start` returns 500. Fix: unstamp to `20261211_0005` then `alembic upgrade head`. |
+| BUG-003 | Low | ✅ **Closed** | Version mismatch: `FastAPI(version="0.1.0")` vs `/health` returning `"version": "1.0.0"`. Fixed by introducing `APP_VERSION = "1.0.0"` constant in `app.py`. |
+| BUG-004 | Medium | ✅ **Closed** | Was already fixed in current code — every lifecycle route passes the correct computed `fake_target` value. Audit report was describing a stale state. |
+| BUG-005 | Low | ❌ **Open** | `test_0006_repairs_disposable_copy_and_preserves_rows` fails because `release_id` column is missing from the live DB. Resolves automatically once BUG-002 is fixed. |
 
 ---
 
@@ -388,12 +387,13 @@ index.html #lab-grid              ← renders lab cards
 
 ### P1 — Critical (platform non-functional without these)
 
-1. **[BUG-002] Fix the stale `lab_sessions` schema.** Run directly against `database/redops.db`:
-   ```sql
-   ALTER TABLE lab_sessions ADD COLUMN release_id INTEGER REFERENCES lab_releases(id);
-   CREATE INDEX IF NOT EXISTS ix_lab_sessions_release_id ON lab_sessions(release_id);
+1. **[BUG-002] Run the repair migration against the live database.**
+   ```powershell
+   cd "d:\RedOps Arena"
+   .venv\Scripts\python.exe -m alembic stamp 20261211_0005
+   .venv\Scripts\python.exe -m alembic upgrade head
    ```
-   This unblocks `POST /api/labs/{id}/start` and makes the "Create session" button functional end-to-end.
+   This adds `release_id`, the FK, and both indexes to `lab_sessions`. Unblocks `POST /api/labs/{id}/start` and resolves BUG-005 (test suite goes to 80/80).
 
 ### P2 — High (core feature gaps)
 

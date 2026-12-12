@@ -3,61 +3,95 @@
   "lab": {
     "slug": "sql-injection-basics",
     "title": "SQL Injection Basics",
-    "description": "Find and demonstrate SQL injection in a deliberately vulnerable product search.",
+    "description": "Identify and demonstrate SQL injection vulnerabilities in a realistic e-commerce application called ShopZone.",
     "category": "Web VAPT",
     "difficulty": "beginner",
     "estimated_duration_minutes": 45,
     "vulnerability_category": "SQL Injection"
   },
-  "release_version": "1.0.0",
+  "release_version": "2.0.0",
   "experience_mode": "individual",
   "public_access": "authenticated",
   "targets": [{
     "service_key": "web",
-    "image_reference": "redops.local/redops-labs/sql-injection:1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "image_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "image_reference": "redops.local/redops-labs/sql-injection:2@sha256:823abd418a6d6be479222155553de4fbf50debb52aab832ce454cc70d7b47925",
+    "image_digest": "sha256:823abd418a6d6be479222155553de4fbf50debb52aab832ce454cc70d7b47925",
     "internal_ports": [8080],
     "health_check": {
-      "protocol": "http", "path": "/health", "port": 8080,
+      "protocol": "tcp", "path": "/health", "port": 8080,
       "interval_seconds": 10, "timeout_seconds": 2, "failures_before_unhealthy": 3
     },
     "startup_order": 0
   }],
   "scope_entries": [{
-    "service_key": "web", "host_alias": "lab.test", "ports": [8080],
-    "allowed_paths": ["/", "/health", "/products"]
+    "service_key": "web",
+    "host_alias": "lab.test",
+    "ports": [8080],
+    "allowed_paths": [
+      "/",
+      "/health",
+      "/products",
+      "/categories",
+      "/search",
+      "/login",
+      "/logout",
+      "/account",
+      "/orders",
+      "/orders/lookup",
+      "/about",
+      "/flag"
+    ]
   }],
   "registered_validators": [{"validator_id": "session_flag", "validator_version": "1"}],
   "objectives": [{
     "objective_id": "demonstrate_sqli",
     "title": "Demonstrate SQL Injection",
-    "description": "Use the product search parameter to alter the database query and demonstrate unauthorized result disclosure.",
+    "description": "Use the ShopZone application to discover and exploit a SQL injection vulnerability, then retrieve the session flag.",
     "visibility": "visible",
     "validator_id": "session_flag",
     "validator_version": "1",
     "validator_config": {"category": "sqli", "difficulty": "beginner"},
     "points": 100,
-    "remediation": "Use parameterized SQL queries and never concatenate learner-controlled input into SQL.",
-    "completion_criteria": ["Submit a valid server-issued session flag"],
+    "remediation": "Use parameterised queries. Never concatenate user-controlled input into SQL strings.",
+    "completion_criteria": ["Submit the valid server-issued session flag"],
     "references": ["https://owasp.org/www-community/attacks/SQL_Injection"]
   }],
-  "hints": [{
-    "hint_id": "sqli_hint_1",
-    "objective_id": "demonstrate_sqli",
-    "tier": 1,
-    "text": "Test whether the search parameter changes the SQL result set.",
-    "cost_points": 10
-  }],
+  "hints": [
+    {
+      "hint_id": "sqli_hint_1",
+      "objective_id": "demonstrate_sqli",
+      "tier": 1,
+      "text": "Test whether any input field changes the SQL result set unexpectedly.",
+      "cost_points": 10
+    },
+    {
+      "hint_id": "sqli_hint_2",
+      "objective_id": "demonstrate_sqli",
+      "tier": 2,
+      "text": "Try adding a single quote to an input. Observe whether the application returns an error or unexpected data.",
+      "cost_points": 20
+    },
+    {
+      "hint_id": "sqli_hint_3",
+      "objective_id": "demonstrate_sqli",
+      "tier": 3,
+      "text": "Once authenticated via injection, look for an endpoint that returns a flag when you are signed in.",
+      "cost_points": 30
+    }
+  ],
   "resource_limits": {
     "cpu_millis": 1000, "memory_mb": 1024, "storage_mb": 1024,
     "pids": 128, "container_count": 1, "egress_allowed": false
   },
   "session_lease": {"duration_minutes": 60, "max_extensions": 2, "extension_minutes": 30},
   "education": {
-    "instructions": "Open the product search through the authorized lab gateway. Observe normal and altered search behavior.",
-    "evidence_requirements": ["HTTP request", "HTTP response", "Reproduction steps"],
-    "completion_criteria": ["Document root cause", "Demonstrate impact", "Submit remediation"],
-    "remediation": "Use bound parameters, least-privilege database accounts and generic error handling.",
-    "references": ["https://owasp.org/www-project-web-security-testing-guide/"]
+    "instructions": "Open the ShopZone application through the authorized lab gateway. Explore the site as a normal customer would. Identify input fields that interact with the database. Test for SQL injection. Authenticate as any customer without knowing their password. Retrieve the session flag from the application.",
+    "evidence_requirements": ["HTTP request showing the injection payload", "HTTP response showing the injected result", "Reproduction steps"],
+    "completion_criteria": ["Document the vulnerable parameter", "Demonstrate authentication bypass", "Submit the session flag"],
+    "remediation": "Use bound parameters, least-privilege database accounts and generic error messages.",
+    "references": [
+      "https://owasp.org/www-project-web-security-testing-guide/",
+      "https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html"
+    ]
   }
 }

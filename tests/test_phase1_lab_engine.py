@@ -26,6 +26,8 @@ from backend.models.lab import (
 from backend.lab_engine.services.lab_service import (
     archive_release,
     create_draft_release,
+    import_manifest,
+    import_phase5_catalog,
     learner_visible_release,
     publish_release,
 )
@@ -141,6 +143,54 @@ def test_manifest_accepts_valid_release_and_computes_digest(db_session):
     assert len(release.manifest_digest) == 64
     assert release.targets[0].internal_port == 8080
     assert {objective.visibility for objective in release.objectives} == {"visible", "hidden"}
+
+
+def test_import_manifest_creates_lab_and_release_transactionally(db_session):
+    manifest = valid_manifest("imported-lab")
+
+    release = import_manifest(db_session, manifest)
+
+    lab = db_session.query(Lab).filter(Lab.slug == "imported-lab").first()
+    assert lab is not None
+    assert lab.status == "draft"
+    assert release.lab_id == lab.id
+    assert release.lifecycle_status == "draft"
+    assert len(release.targets) == 1
+    assert len(release.objectives) == 2
+    assert len(release.hints) == 1
+
+
+def test_import_manifest_is_idempotent_for_the_same_digest(db_session):
+    manifest = valid_manifest("idempotent-import")
+
+    first = import_manifest(db_session, manifest)
+    second = import_manifest(db_session, manifest)
+
+    assert second.id == first.id
+    assert db_session.query(LabRelease).filter(LabRelease.lab_id == first.lab_id).count() == 1
+
+
+def test_import_manifest_rejects_conflicting_version_without_partial_lab(db_session):
+    manifest = valid_manifest("conflict-import")
+    manifest["release_version"] = "1.0.0"
+    import_manifest(db_session, manifest)
+
+    conflicting = copy.deepcopy(manifest)
+    conflicting["lab"]["title"] = "Different title"
+
+    with pytest.raises(ValueError, match="lab and version already exists"):
+        import_manifest(db_session, conflicting)
+
+    assert db_session.query(Lab).filter(Lab.slug == "conflict-import").count() == 1
+    assert db_session.query(LabRelease).count() == 1
+
+
+def test_phase5_catalog_imports_all_five_manifests(db_session):
+    releases = import_phase5_catalog(db_session)
+
+    assert len(releases) == 5
+    assert len({release.lab.slug for release in releases}) == 5
+    assert all(release.lifecycle_status == "draft" for release in releases)
 
 
 @pytest.mark.parametrize(

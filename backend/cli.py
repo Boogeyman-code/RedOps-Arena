@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
+import json
 import os
 import sys
+from pathlib import Path
 
 from sqlalchemy import func, inspect, or_
 from sqlalchemy.exc import IntegrityError
@@ -9,6 +11,8 @@ from backend.api.schemas import UserRegister
 from backend.database import SessionLocal
 from backend.models.auth_session import AuthSession
 from backend.models.user import User
+from backend.models.lab import Lab, LabRelease
+from backend.lab_engine.services import lab_service
 from backend.security import hash_password
 
 
@@ -110,13 +114,96 @@ def cleanup_auth_sessions() -> None:
     print(f"Removed {deleted_count} expired or revoked authentication sessions.")
 
 
+def cleanup_lab_evidence() -> None:
+    with SessionLocal() as db:
+        removed = lab_service.cleanup_expired_evidence(db)
+    print(f"Removed {removed} expired lab evidence records.")
+
+
+def import_lab_catalogue() -> None:
+    with SessionLocal() as db:
+        releases = lab_service.import_phase5_catalog(db)
+    print(f"Imported or reconciled {len(releases)} lab releases.")
+
+
+def import_lab_manifest() -> None:
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: python -m backend.cli import-lab-manifest <manifest-path>")
+
+    manifest_path = Path(sys.argv[2])
+    if not manifest_path.is_file():
+        raise SystemExit("Manifest file not found.")
+
+    try:
+        manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"Invalid JSON manifest: {error}") from error
+
+    with SessionLocal() as db:
+        release = lab_service.import_manifest(db, manifest_data)
+    print(f"Imported or reconciled lab release {release.release_version} (id {release.id}).")
+
+
+def publish_lab_release() -> None:
+    if len(sys.argv) != 4:
+        raise SystemExit("Usage: python -m backend.cli publish-lab-release <lab-slug> <release-version>")
+
+    lab_slug = sys.argv[2].strip()
+    release_version = sys.argv[3].strip()
+    with SessionLocal() as db:
+        lab = db.query(Lab).filter(Lab.slug == lab_slug).first()
+        if lab is None:
+            raise SystemExit("Lab not found.")
+        release = (
+            db.query(LabRelease)
+            .filter(
+                LabRelease.lab_id == lab.id,
+                LabRelease.release_version == release_version,
+            )
+            .first()
+        )
+        if release is None:
+            raise SystemExit("Lab release not found.")
+        lab_service.publish_release(db, release.id)
+    print(f"Published {lab_slug} release {release_version}.")
+
+
+def archive_lab_release() -> None:
+    if len(sys.argv) != 4:
+        raise SystemExit("Usage: python -m backend.cli archive-lab-release <lab-slug> <release-version>")
+
+    lab_slug = sys.argv[2].strip()
+    release_version = sys.argv[3].strip()
+    with SessionLocal() as db:
+        lab = db.query(Lab).filter(Lab.slug == lab_slug).first()
+        if lab is None:
+            raise SystemExit("Lab not found.")
+        release = (
+            db.query(LabRelease)
+            .filter(
+                LabRelease.lab_id == lab.id,
+                LabRelease.release_version == release_version,
+            )
+            .first()
+        )
+        if release is None:
+            raise SystemExit("Lab release not found.")
+        lab_service.archive_release(db, release.id)
+    print(f"Archived {lab_slug} release {release_version}.")
+
+
 def main() -> None:
     commands = {
         "bootstrap-admin": bootstrap_admin,
         "reset-user-password": reset_user_password,
         "cleanup-auth-sessions": cleanup_auth_sessions,
+        "cleanup-lab-evidence": cleanup_lab_evidence,
+        "import-lab-catalogue": import_lab_catalogue,
+        "import-lab-manifest": import_lab_manifest,
+        "publish-lab-release": publish_lab_release,
+        "archive-lab-release": archive_lab_release,
     }
-    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    if len(sys.argv) < 2 or sys.argv[1] not in commands:
         available_commands = ", ".join(commands)
         raise SystemExit(f"Usage: python -m backend.cli <{available_commands}>")
     commands[sys.argv[1]]()

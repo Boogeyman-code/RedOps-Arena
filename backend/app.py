@@ -1,7 +1,11 @@
 
 from pathlib import Path
+import time
+from collections import defaultdict, deque
+from threading import Lock
 
 from fastapi import FastAPI, Request, Depends
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -33,13 +37,62 @@ STATIC_DIR = BASE_DIR / "frontend" / "statics"
 # FASTAPI APPLICATION
 # ==========================================
 
+APP_VERSION = "1.0.0"
+
 app = FastAPI(
     title="RedOps Arena",
     description="Web VAPT Practice and Bug Bounty Simulation Platform",
-    version="0.1.0"
+    version=APP_VERSION
 )
 
 Base.metadata.create_all(bind=engine)
+
+
+_rate_lock = Lock()
+_rate_windows: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+
+
+@app.middleware("http")
+async def security_middleware(request: Request, call_next):
+    now = time.monotonic()
+    path = request.url.path
+    if path in {
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/logout",
+    }:
+        client = request.client.host if request.client else "unknown"
+        key = (client, path)
+        with _rate_lock:
+            window = _rate_windows[key]
+            while window and now - window[0] > 60:
+                window.popleft()
+            if len(window) >= 100:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many authentication requests. Try again later."},
+                )
+            window.append(now)
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+    if settings.environment == "production":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
 
 app.include_router(auth_router)
 app.include_router(lab_router)
@@ -99,7 +152,7 @@ async def health():
     return {
         "status": "healthy",
         "application": "RedOps Arena",
-        "version": "1.0.0"
+        "version": APP_VERSION
     }
 
 
@@ -116,4 +169,14 @@ def database_health(db: Session = Depends(get_db)):
         "status": "connected",
         "database": "SQLite",
         "application": "RedOps Arena"
+    }
+
+
+@app.get("/ready")
+def readiness(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    return {
+        "status": "ready",
+        "database": "connected",
+        "runtime_provider": settings.runtime_provider,
     }
